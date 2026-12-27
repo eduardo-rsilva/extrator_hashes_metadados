@@ -1,0 +1,219 @@
+# -*- coding: utf-8 -*-
+import ctypes
+import os
+import shutil
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+from .constantes import DEBUG_MESSAGES
+
+
+def get_base_dir() -> Path:
+    nuitka_onefile_parent = os.environ.get("NUITKA_ONEFILE_PARENT")
+    if nuitka_onefile_parent:
+        return Path(nuitka_onefile_parent).resolve().parent
+
+    if is_running_compiled():
+        return Path(obter_caminho_exe()).resolve().parent
+
+    return Path(__file__).resolve().parents[1]
+
+
+def obter_caminho_exe() -> str:
+    """Obtém o caminho absoluto do .exe via API do Windows, imune a bugs do Nuitka."""
+    if os.name == 'nt':
+        buf = ctypes.create_unicode_buffer(32768)
+        ctypes.windll.kernel32.GetModuleFileNameW(None, buf, 32768)
+        return buf.value
+    return os.path.abspath(sys.executable)
+
+
+def is_running_compiled() -> bool:
+    """Verifica com precisão se está compilado (PyInstaller ou Nuitka)."""
+    if getattr(sys, "frozen", False):
+        return True
+
+    # Verifica nos globals ou nos built-ins se o Nuitka injetou a variável
+    # (Assim o seu editor de código não apita variável não declarada)
+    if "__compiled__" in globals() or hasattr(__builtins__, "__compiled__"):
+        return True
+
+    return False
+
+
+BASE_DIR = get_base_dir()
+REPO_ROOT = BASE_DIR.parent
+ICON_PATH = str(BASE_DIR / "app.ico")
+
+
+def obter_entrypoint_script() -> str:
+    """Retorna o caminho absoluto do ponto de entrada principal (script .py ou .exe compilado)."""
+    if is_running_compiled():
+        return obter_caminho_exe()
+    return str(BASE_DIR / "extrator_hashes_metadados.py")
+
+
+def obter_caminho_curto_dos(caminho_absoluto: str) -> str:
+    """Converte um caminho com acentos para o formato curto (8.3) seguro para bibliotecas C/C++.
+       Suporta limite MAX_PATH e contorna quebra de pastas acentuadas que ainda não existem."""
+    if os.name != 'nt' or not caminho_absoluto:
+        return caminho_absoluto
+
+    import ctypes
+    from ctypes import wintypes
+
+    _GetShortPathNameW = ctypes.windll.kernel32.GetShortPathNameW
+    _GetShortPathNameW.argtypes = [wintypes.LPCWSTR, wintypes.LPWSTR, wintypes.DWORD]
+    _GetShortPathNameW.restype = wintypes.DWORD
+
+    # Normaliza e injeta o prefixo UNC nativo para blindar contra o limite MAX_PATH
+    caminho_norm = os.path.abspath(os.path.normpath(caminho_absoluto))
+
+    # Usa escape duplo tradicional (\\) em vez de raw string para evitar SyntaxError
+    if not caminho_norm.startswith('\\\\?\\') and not caminho_norm.startswith('\\\\.\\'):
+        caminho_ext = '\\\\?\\' + caminho_norm
+    else:
+        caminho_ext = caminho_norm
+
+    def extrair_curto(path_in):
+        tamanho = _GetShortPathNameW(path_in, None, 0)
+        if tamanho > 0:
+            buffer = ctypes.create_unicode_buffer(tamanho)
+            _GetShortPathNameW(path_in, buffer, tamanho)
+            res = buffer.value
+            # Remove o \\?\ pois ferramentas antigas em C++ engasgam com esse prefixo visível
+            if res.startswith('\\\\?\\'):
+                return res[4:]
+            return res
+        return None
+
+    # Caso 1: O arquivo/diretório já existe
+    if os.path.exists(caminho_norm):
+        return extrair_curto(caminho_ext) or caminho_norm
+
+    # Caso 2: O arquivo ainda será gerado (ex: destino da imagem .E01)
+    pasta_pai = os.path.dirname(caminho_ext)
+    nome_arquivo = os.path.basename(caminho_ext)
+
+    if os.path.exists(pasta_pai):
+        pasta_curta = extrair_curto(pasta_pai)
+        if pasta_curta:
+            return os.path.join(pasta_curta, nome_arquivo)
+
+    return caminho_norm
+
+
+def obter_caminho_longo(caminho_curto: str) -> str:
+    """Restaura o caminho longo e legível a partir do formato 8.3 (DOS), superando o MAX_PATH."""
+    if os.name != 'nt' or not caminho_curto:
+        return caminho_curto
+
+    import ctypes
+    from ctypes import wintypes
+
+    _GetLongPathNameW = ctypes.windll.kernel32.GetLongPathNameW
+    _GetLongPathNameW.argtypes = [wintypes.LPCWSTR, wintypes.LPWSTR, wintypes.DWORD]
+    _GetLongPathNameW.restype = wintypes.DWORD
+
+    caminho_norm = os.path.abspath(os.path.normpath(caminho_curto))
+
+    # Injeta o prefixo UNC para burlar o limite de 260 caracteres do Windows
+    if not caminho_norm.startswith('\\\\?\\') and not caminho_norm.startswith('\\\\.\\'):
+        caminho_ext = '\\\\?\\' + caminho_norm
+    else:
+        caminho_ext = caminho_norm
+
+    tamanho = _GetLongPathNameW(caminho_ext, None, 0)
+    if tamanho > 0:
+        buffer = ctypes.create_unicode_buffer(tamanho)
+        _GetLongPathNameW(caminho_ext, buffer, tamanho)
+        res = buffer.value
+        # Remove o prefixo \\?\ antes de devolver para a interface ficar limpa
+        if res.startswith('\\\\?\\'):
+            return res[4:]
+        return res
+
+    return caminho_norm
+
+
+# --- FUNÇÃO PARA LOCALIZAR O EXIFTOOL ---
+def obter_caminho_exiftool():
+    """
+    Retorna o caminho do ExifTool (exclusivo para 64 bits).
+    Procura tanto no diretório base do script quanto um nível acima.
+    """
+    pasta_exiftool = "exiftool-13.59_64"
+    nome_executavel = "exiftool.exe"
+
+    # Define os possíveis locais de busca (dentro da pasta .dist ou na raiz do projeto)
+    caminhos_tentativa = [
+        BASE_DIR / pasta_exiftool / nome_executavel,
+        BASE_DIR.parent / pasta_exiftool / nome_executavel
+    ]
+
+    for caminho in caminhos_tentativa:
+        if caminho.exists():
+            return str(caminho)
+
+    return None
+
+
+def obter_caminho_ewfacquire():
+    """Procura o ewfacquire.exe na pasta 'ewf' ou na raiz do script."""
+    nome_executavel = "ewfacquire.exe"
+    caminhos_tentativa = [
+        BASE_DIR / "ewf" / nome_executavel,
+        BASE_DIR / nome_executavel,
+        BASE_DIR / "bin" / nome_executavel
+    ]
+    for caminho in caminhos_tentativa:
+        if caminho.exists():
+            return str(caminho)
+    return None
+
+
+def obter_caminho_ewfverify():
+    """Procura o ewfverify.exe na pasta 'ewf' ou na raiz do script."""
+    nome_executavel = "ewfverify.exe"
+    caminhos_tentativa = [
+        BASE_DIR / "ewf" / nome_executavel,
+        BASE_DIR / nome_executavel,
+        BASE_DIR / "bin" / nome_executavel
+    ]
+    for caminho in caminhos_tentativa:
+        if caminho.exists():
+            return str(caminho)
+    return None
+
+
+def limpar_arquivos_temporarios():
+    """
+    Varre a pasta Temp do Windows, cria flags de cancelamento e remove diretórios órfãos.
+    Remove apenas temporários RAW antigos (>24h). NÃO cancela operações ativas.
+    """
+    try:
+        diretorio_temp_so = tempfile.gettempdir()
+        agora = time.time()
+        limite = 24 * 3600  # 24h
+
+        for item in os.listdir(diretorio_temp_so):
+            if not item.startswith("ERS_IC_NIC_RAW_"):
+                continue
+
+            caminho_completo = os.path.join(diretorio_temp_so, item)
+            if not os.path.isdir(caminho_completo):
+                continue
+
+            try:
+                mtime_dir = os.path.getmtime(caminho_completo)
+            except Exception:
+                continue
+
+            # Só apaga se for claramente "órfão/antigo"
+            if (agora - mtime_dir) > limite:
+                shutil.rmtree(caminho_completo, ignore_errors=True)
+    except Exception as e:
+        if DEBUG_MESSAGES:
+            print(f"[DEBUG] Erro ao executar limpeza global de temporários: {e}")

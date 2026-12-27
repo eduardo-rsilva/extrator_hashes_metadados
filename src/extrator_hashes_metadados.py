@@ -57,20 +57,43 @@ Descrição:
 
 import sys
 import ctypes
+from pathlib import Path
 
-# --- INFORMAÇÕES DO PROGRAMA ---
-NOME_APP = "Extrator de Hashes e Metadados (ERS-IC/SP-NIC)"
-VERSAO_APP = "7.3.1"
-DESENVOLVEDOR = "Eduardo Rodrigues da Silva"
-EMAIL_CONTATO = "rodrigues.ers@policiacientifica.sp.gov.br"
-USUARIO = "eduardo-rsilva"
-REPOSITORIO = "extrator_hashes_metadados"
-LINK_GITHUB = f"https://github.com/{USUARIO}/{REPOSITORIO}"
-# -------------------------------
+# Garante que 'src/' esteja no sys.path em modo script/dev (inclui import via build.py na raiz)
+if not (getattr(sys, "frozen", False) or "__compiled__" in globals() or hasattr(__builtins__, "__compiled__")):
+    _src_dir = str(Path(__file__).resolve().parent)
+    if _src_dir not in sys.path:
+        sys.path.insert(0, _src_dir)
 
-DEBUG_MESSAGES = False # USADO APENAS NA FASE DE DESENVOLVIMENTO
-
-INTERVALO_ATUALIZACAO_BARRA_PREVISAO_PROGRESSO_TOTAL = 2 # em segundos
+from extrator.constantes import (
+    NOME_APP,
+    VERSAO_APP,
+    DESENVOLVEDOR,
+    EMAIL_CONTATO,
+    USUARIO,
+    REPOSITORIO,
+    LINK_GITHUB,
+    DEBUG_MESSAGES,
+    INTERVALO_ATUALIZACAO_BARRA_PREVISAO_PROGRESSO_TOTAL,
+    TEXTO_LICENCA,
+    MENSAGEM_INICIAL,
+    MENSAGEM_VISUAL,
+    FORMATOS_IMAGEM,
+    FORMATOS_VIDEO,
+    FORMATOS_AUDIO,
+    FORMATOS_PDF,
+    FORMATOS_OFFICE_XML,
+    FORMATOS_OFFICE_LEGADO,
+    FORMATOS_ATALHOS,
+    FORMATOS_EXECUTAVEIS,
+    FORMATOS_EMAIL_EML,
+    FORMATOS_EMAIL_MSG,
+    FORMATOS_COMPACTADOS,
+    FORMATOS_TORRENT,
+    FORMATOS_RTF,
+    FORMATOS_KML,
+    FORMATOS_GERAIS,
+)
 
 # --- VALIDAÇÃO DE ARQUITETURA ---
 if sys.maxsize <= 2**32:
@@ -132,29 +155,6 @@ try:
 except ImportError:
     # Caso esteja rodando sem compilar (no PyCharm), o arquivo ainda pode não existir
     HASH_DO_CODIGO_FONTE = "Hash indisponível (Execução em modo IDE/Desenvolvimento)"
-
-# Texto da licença (para ser carregado na GUI)
-TEXTO_LICENCA = """AVISO DE LICENÇA E TERMOS DE USO
-
-Este software e seu código fonte são propriedade intelectual exclusiva do autor. O uso deste software é concedido "no estado em que se encontra" ("as is"), sem qualquer tipo de garantia, expressa ou implícita.
-
-1. USO PERMITIDO:
-É concedido o direito de uso gratuito, não-exclusivo e intransferível deste software EXCLUSIVAMENTE para:
-a) Uso acadêmico, pesquisa e estudo;
-b) Uso institucional por órgãos de segurança pública, forças policiais, órgãos do poder judiciário e instituições governamentais;
-c) Uso em investigações forenses e elaboração de laudos periciais (incluindo o uso por peritos criminais e assistentes técnicos particulares no exercício de suas funções processuais).
-
-2. USO PROIBIDO (USO COMERCIAL):
-É terminantemente proibido, sem a autorização prévia e por escrito do autor:
-a) Integrar este código ou suas partes em softwares comerciais, produtos pagos ou plataformas como serviço (SaaS);
-b) Vender, revender, alugar ou licenciar este software;
-c) Distribuir versões modificadas deste software ao público sem a manutenção destes avisos de direitos autorais originais.
-
-3. ISENÇÃO DE RESPONSABILIDADE:
-O autor não se responsabiliza por quaisquer danos diretos, indiretos, incidentais ou lucros cessantes resultantes do uso ou da incapacidade de uso deste software em ambientes de produção ou perícia. A validação da integridade da evidência digital é de inteira responsabilidade do usuário final.
-
-Ao utilizar este software, você concorda com estes termos.
-"""
 
 # --- TENTATIVA DE IMPORTAR BIBLIOTECAS DE METADADOS ---
 try:
@@ -226,40 +226,29 @@ except ImportError:
 
 # ------------------------------------------------------
 
-def get_base_dir() -> Path:
-    nuitka_onefile_parent = os.environ.get("NUITKA_ONEFILE_PARENT")
-    if nuitka_onefile_parent:
-        return Path(nuitka_onefile_parent).resolve().parent
-
-    if is_running_compiled():
-        return Path(obter_caminho_exe()).resolve().parent
-
-    return Path(__file__).resolve().parent
-
-
-def obter_caminho_exe() -> str:
-    """Obtém o caminho absoluto do .exe via API do Windows, imune a bugs do Nuitka."""
-    if os.name == 'nt':
-        buf = ctypes.create_unicode_buffer(32768)
-        ctypes.windll.kernel32.GetModuleFileNameW(None, buf, 32768)
-        return buf.value
-    return os.path.abspath(sys.executable)
-
-
-def is_running_compiled() -> bool:
-    """Verifica com precisão se está compilado (PyInstaller ou Nuitka)."""
-    if getattr(sys, "frozen", False):
-        return True
-
-    # Verifica nos globals ou nos built-ins se o Nuitka injetou a variável
-    # (Assim o seu editor de código não apita variável não declarada)
-    if "__compiled__" in globals() or hasattr(__builtins__, "__compiled__"):
-        return True
-
-    return False
-
-
-BASE_DIR = get_base_dir()
+from extrator.caminhos import (
+    get_base_dir,
+    obter_caminho_exe,
+    is_running_compiled,
+    BASE_DIR,
+    REPO_ROOT,
+    ICON_PATH,
+    obter_caminho_curto_dos,
+    obter_caminho_longo,
+    obter_caminho_exiftool,
+    obter_caminho_ewfacquire,
+    obter_caminho_ewfverify,
+    obter_entrypoint_script,
+    limpar_arquivos_temporarios as _limpar_arquivos_temporarios,
+)
+from extrator.config import (
+    CONFIG_FILE,
+    KEY,
+    cipher,
+    salvar_config,
+    carregar_config,
+    gravar_crash_log,
+)
 
 import mimetypes
 
@@ -315,157 +304,6 @@ def obter_motor_magic():
 
     return _MOTOR_MAGIC_CACHE
 
-
-def obter_caminho_curto_dos(caminho_absoluto: str) -> str:
-    """Converte um caminho com acentos para o formato curto (8.3) seguro para bibliotecas C/C++.
-       Suporta limite MAX_PATH e contorna quebra de pastas acentuadas que ainda não existem."""
-    if os.name != 'nt' or not caminho_absoluto:
-        return caminho_absoluto
-
-    import ctypes
-    from ctypes import wintypes
-
-    _GetShortPathNameW = ctypes.windll.kernel32.GetShortPathNameW
-    _GetShortPathNameW.argtypes = [wintypes.LPCWSTR, wintypes.LPWSTR, wintypes.DWORD]
-    _GetShortPathNameW.restype = wintypes.DWORD
-
-    # Normaliza e injeta o prefixo UNC nativo para blindar contra o limite MAX_PATH
-    caminho_norm = os.path.abspath(os.path.normpath(caminho_absoluto))
-
-    # Usa escape duplo tradicional (\\) em vez de raw string para evitar SyntaxError
-    if not caminho_norm.startswith('\\\\?\\') and not caminho_norm.startswith('\\\\.\\'):
-        caminho_ext = '\\\\?\\' + caminho_norm
-    else:
-        caminho_ext = caminho_norm
-
-    def extrair_curto(path_in):
-        tamanho = _GetShortPathNameW(path_in, None, 0)
-        if tamanho > 0:
-            buffer = ctypes.create_unicode_buffer(tamanho)
-            _GetShortPathNameW(path_in, buffer, tamanho)
-            res = buffer.value
-            # Remove o \\?\ pois ferramentas antigas em C++ engasgam com esse prefixo visível
-            if res.startswith('\\\\?\\'):
-                return res[4:]
-            return res
-        return None
-
-    # Caso 1: O arquivo/diretório já existe
-    if os.path.exists(caminho_norm):
-        return extrair_curto(caminho_ext) or caminho_norm
-
-    # Caso 2: O arquivo ainda será gerado (ex: destino da imagem .E01)
-    pasta_pai = os.path.dirname(caminho_ext)
-    nome_arquivo = os.path.basename(caminho_ext)
-
-    if os.path.exists(pasta_pai):
-        pasta_curta = extrair_curto(pasta_pai)
-        if pasta_curta:
-            return os.path.join(pasta_curta, nome_arquivo)
-
-    return caminho_norm
-
-
-def obter_caminho_longo(caminho_curto: str) -> str:
-    """Restaura o caminho longo e legível a partir do formato 8.3 (DOS), superando o MAX_PATH."""
-    if os.name != 'nt' or not caminho_curto:
-        return caminho_curto
-
-    import ctypes
-    from ctypes import wintypes
-
-    _GetLongPathNameW = ctypes.windll.kernel32.GetLongPathNameW
-    _GetLongPathNameW.argtypes = [wintypes.LPCWSTR, wintypes.LPWSTR, wintypes.DWORD]
-    _GetLongPathNameW.restype = wintypes.DWORD
-
-    caminho_norm = os.path.abspath(os.path.normpath(caminho_curto))
-
-    # Injeta o prefixo UNC para burlar o limite de 260 caracteres do Windows
-    if not caminho_norm.startswith('\\\\?\\') and not caminho_norm.startswith('\\\\.\\'):
-        caminho_ext = '\\\\?\\' + caminho_norm
-    else:
-        caminho_ext = caminho_norm
-
-    tamanho = _GetLongPathNameW(caminho_ext, None, 0)
-    if tamanho > 0:
-        buffer = ctypes.create_unicode_buffer(tamanho)
-        _GetLongPathNameW(caminho_ext, buffer, tamanho)
-        res = buffer.value
-        # Remove o prefixo \\?\ antes de devolver para a interface ficar limpa
-        if res.startswith('\\\\?\\'):
-            return res[4:]
-        return res
-
-    return caminho_norm
-
-
-ICON_PATH = str(BASE_DIR / "app.ico")
-MENSAGEM_INICIAL = "Arraste e solte arquivo(s), diretório(s) ou ícones de unidades em qualquer lugar desta janela para extração de HASHES e/ou METADADOS."
-
-# Mensagem em HTML para embelezar a caixa de texto (aceita Modo Escuro automaticamente)
-MENSAGEM_VISUAL = f"""
-<div style="text-align: center;">
-    <span style="font-size: 16pt; font-weight: bold; color: #0078D7;">ÁREA DE EXTRAÇÃO FORENSE</span><br><br>
-    <span style="font-size: 11pt;">
-        <b>Arraste e solte</b> arquivo(s), diretório(s) ou ícones de unidades<br>
-        em qualquer lugar desta área para extração de <b>HASHES</b> e/ou <b>METADADOS</b>.
-    </span>
-</div>
-"""
-
-CONFIG_FILE = BASE_DIR / "config.dat"
-KEY = b'cN8vZ8jK8vJk9sLk2jHfGdSdFgJkLmQnRtYwXzPqLmN='
-cipher = Fernet(KEY)
-
-# --- LISTAS CENTRALIZADAS DE FORMATOS SUPORTADOS ---
-FORMATOS_IMAGEM = [
-    '3fr', 'aae', 'ai', 'ait', 'arq', 'arw', 'avif', 'bmp', 'dib', 'bpg', 'btf',
-    'c2pa', 'jumbf', 'cos', 'cr2', 'cr3', 'crw', 'ciff', 'cs1', 'dcm', 'dc3',
-    'dic', 'dicm', 'dcp', 'dcr', 'djvu', 'djv', 'dng', 'dpx', 'dr4', 'eip',
-    'eps', 'epsf', 'ps', 'erf', 'exif', 'exr', 'exv', 'fff', 'fits', 'fla',
-    'flif', 'fpf', 'fpx', 'gif', 'gpr', 'hdp', 'wdp', 'jxr', 'hdr', 'heic',
-    'heif', 'hif', 'icc', 'icm', 'ico', 'cur', 'iiq', 'ind', 'indd', 'indt',
-    'insp', 'j2k', 'jpc', 'j2c', 'jng', 'jp2', 'jpf', 'jpm', 'jpx', 'jpeg',
-    'jpg', 'jpe', 'jxl', 'k25', 'kdc', 'key', 'la', 'lrv', 'mef', 'mie',
-    'miff', 'mif', 'mng', 'mos', 'mrw', 'neq', 'nef', 'nrw', 'orf', 'ori',
-    'pac', 'pcx', 'pef', 'pgm', 'pict', 'pct', 'pic', 'png', 'pnm', 'ppm',
-    'psb', 'psd', 'qtk', 'raf', 'raw', 'riq', 'rw2', 'rwl', 'rwz', 'sr2',
-    'srf', 'srw', 'svg', 'tiff', 'tif', 'vrd', 'webp', 'x3f', 'xcf', 'xmp'
-]
-
-FORMATOS_VIDEO = [
-    '3g2', '3gp2', '3gp', '3gpp', 'asf', 'avi', 'crm', 'divx', 'dv', 'dvb',
-    'dvr-ms', 'f4p', 'f4v', 'flv', 'glv', 'insv', 'm2t', 'm2ts', 'mts', 'm4v',
-    'mkv', 'mov', 'qt', 'mp4', 'mp4v', 'mpeg', 'mpg', 'mpe', 'm2v', 'mxf',
-    'ogv', 'rm', 'rv', 'rmvb', 'seq', 'swf', 'ts', 'vob', 'webm', 'wmv', 'xavc'
-]
-
-FORMATOS_AUDIO = [
-    'aa', 'aax', 'aac', 'aiff', 'aif', 'aifc', 'ape', 'dsf', 'dss', 'ds2',
-    'f4a', 'f4b', 'flac', 'm4a', 'm4b', 'm4p', 'mac', 'mid', 'midi', 'mka',
-    'mp3', 'mpca', 'ogg', 'oga', 'opus', 'pac', 'ra', 'spx', 'tak', 'wav',
-    'wma', 'wv', 'wvc'
-]
-
-# --- Subcategorias de Documentos e Outros ---
-FORMATOS_PDF = ['pdf']
-FORMATOS_OFFICE_XML = ['docx', 'xlsx', 'pptx']
-FORMATOS_OFFICE_LEGADO = ['doc', 'xls', 'ppt']
-FORMATOS_ATALHOS = ['lnk']
-FORMATOS_EXECUTAVEIS = ['exe', 'dll', 'sys']
-FORMATOS_EMAIL_EML = ['eml']
-FORMATOS_EMAIL_MSG = ['msg']
-FORMATOS_COMPACTADOS = ['zip', 'rar', '7z', 'tar', 'gz']
-FORMATOS_TORRENT = ['torrent']
-FORMATOS_RTF = ['rtf']
-
-FORMATOS_KML = ['kml', 'kmz', 'xml', 'gpx']
-
-# Soma de todas as subcategorias para exibir na Interface do Usuário
-FORMATOS_GERAIS = (FORMATOS_PDF + FORMATOS_OFFICE_XML + FORMATOS_OFFICE_LEGADO +
-                   FORMATOS_ATALHOS + FORMATOS_EXECUTAVEIS + FORMATOS_EMAIL_EML +
-                   FORMATOS_EMAIL_MSG + FORMATOS_COMPACTADOS + FORMATOS_TORRENT + FORMATOS_RTF + FORMATOS_KML)
-# ---------------------------------------------------
 
 ###################### BLOCO PARA GERAÇÃO DE HASH BIT A BIT DE UNIDADES (INÍCIO) ##########################
 kernel32 = ctypes.windll.kernel32
@@ -1257,54 +1095,6 @@ def cli_raw_mode_main(argv=None) -> int:
 
 ###################### BLOCO PARA GERAÇÃO DE HASH BIT A BIT DE UNIDADES (FIM) #############################
 
-# --- FUNÇÃO PARA LOCALIZAR O EXIFTOOL ---
-def obter_caminho_exiftool():
-    """
-    Retorna o caminho do ExifTool (exclusivo para 64 bits).
-    Procura tanto no diretório base do script quanto um nível acima.
-    """
-    pasta_exiftool = "exiftool-13.59_64"
-    nome_executavel = "exiftool.exe"
-
-    # Define os possíveis locais de busca (dentro da pasta .dist ou na raiz do projeto)
-    caminhos_tentativa = [
-        BASE_DIR / pasta_exiftool / nome_executavel,
-        BASE_DIR.parent / pasta_exiftool / nome_executavel
-    ]
-
-    for caminho in caminhos_tentativa:
-        if caminho.exists():
-            return str(caminho)
-
-    return None
-
-
-def obter_caminho_ewfacquire():
-    """Procura o ewfacquire.exe na pasta 'ewf' ou na raiz do script."""
-    nome_executavel = "ewfacquire.exe"
-    caminhos_tentativa = [
-        BASE_DIR / "ewf" / nome_executavel,
-        BASE_DIR / nome_executavel,
-        BASE_DIR / "bin" / nome_executavel
-    ]
-    for caminho in caminhos_tentativa:
-        if caminho.exists():
-            return str(caminho)
-    return None
-
-def obter_caminho_ewfverify():
-    """Procura o ewfverify.exe na pasta 'ewf' ou na raiz do script."""
-    nome_executavel = "ewfverify.exe"
-    caminhos_tentativa = [
-        BASE_DIR / "ewf" / nome_executavel,
-        BASE_DIR / nome_executavel,
-        BASE_DIR / "bin" / nome_executavel
-    ]
-    for caminho in caminhos_tentativa:
-        if caminho.exists():
-            return str(caminho)
-    return None
-
 
 def verificar_integridade_automatica(caminho_imagem_e01, hash_sha256_log):
     """Roda o ewfverify em um terminal visível nativo e resolve o erro de UTF-16 do PowerShell."""
@@ -1599,28 +1389,6 @@ def executar_aquisicao_e01_ewf(device_path, caminho_destino, metadados):
 
     return True
 
-
-def salvar_config(config):
-    """Serializa e salva config criptografada."""
-    try:
-        dados_json = json.dumps(config).encode('utf-8')
-        dados_cripto = cipher.encrypt(dados_json)
-        with open(CONFIG_FILE, 'wb') as f:
-            f.write(dados_cripto)
-    except Exception as e:
-        print(f"Erro ao salvar config: {e}")
-
-def carregar_config():
-    """Carrega e descriptografa a configuração, retorna dict vazio se falhar."""
-    if not CONFIG_FILE.exists():
-        return {}
-    try:
-        with open(CONFIG_FILE, 'rb') as f:
-            dados_cripto = f.read()
-        dados_json = cipher.decrypt(dados_cripto)
-        return json.loads(dados_json.decode('utf-8'))
-    except Exception:
-        return {}
 
 def detectar_ads_windows(caminho_arquivo):
     """Detecta a presença de Alternate Data Streams (ADS) em arquivos NTFS."""
@@ -7411,30 +7179,7 @@ class JanelaHashes(QWidget):
         Varre a pasta Temp do Windows, cria flags de cancelamento e remove diretórios órfãos.
         Remove apenas temporários RAW antigos (>24h). NÃO cancela operações ativas.
         """
-        try:
-            diretorio_temp_so = tempfile.gettempdir()
-            agora = time.time()
-            limite = 24 * 3600  # 24h
-
-            for item in os.listdir(diretorio_temp_so):
-                if not item.startswith("ERS_IC_NIC_RAW_"):
-                    continue
-
-                caminho_completo = os.path.join(diretorio_temp_so, item)
-                if not os.path.isdir(caminho_completo):
-                    continue
-
-                try:
-                    mtime_dir = os.path.getmtime(caminho_completo)
-                except Exception:
-                    continue
-
-                # Só apaga se for claramente "órfão/antigo"
-                if (agora - mtime_dir) > limite:
-                    shutil.rmtree(caminho_completo, ignore_errors=True)
-        except Exception as e:
-            if DEBUG_MESSAGES:
-                print(f"[DEBUG] Erro ao executar limpeza global de temporários: {e}")
+        _limpar_arquivos_temporarios()
 
     def eventFilter(self, obj, event):
         eh_alvo = False
@@ -11116,43 +10861,8 @@ class DialogoMetadadosKML(QDialog):
 
 if __name__ == "__main__":
     def manipulador_excecoes_global(exc_type, exc_value, exc_traceback):
-        # 1. Formata as datas (uma para o texto interno, outra segura para o nome do arquivo)
-        agora = datetime.datetime.now()
-        str_data_hora = agora.strftime("%d/%m/%Y %H:%M:%S")
-        str_arquivo_data = agora.strftime("%Y%m%d_%H%M%S")
-
-        # 2. Define o nome dinâmico do arquivo de log
-        nome_arquivo = f"crash_log_{str_arquivo_data}.txt"
-        caminho_log = BASE_DIR / nome_arquivo
-
-        caminho_log_seguro = obter_caminho_curto_dos(str(caminho_log))
-
-        # 3. Extrai a trilha completa do erro
-        log_msg = "".join(traceback.format_exception(exc_type, exc_value, exc_traceback))
-
-        # 4. Monta o texto amigável e instrutivo do log
-        texto_log = (
-            f"=== RELATÓRIO DE ERRO CRÍTICO ({NOME_APP}) ===\n"
-            f"Data e Hora: {str_data_hora}\n"
-            f"Versão do Programa: {VERSAO_APP}\n"
-            f"--------------------------------------------------\n"
-            f"ATENÇÃO:\n"
-            f"O programa encontrou um erro inesperado e precisou ser encerrado.\n\n"
-            f"Por favor, ajude a corrigir este problema enviando ESTE ARQUIVO\n"
-            f"({nome_arquivo}) como anexo para o desenvolvedor no e-mail:\n\n"
-            f"-> {EMAIL_CONTATO} <-\n\n"
-            f"Faça um breve relato do que ocorreu.\n"
-            f"--------------------------------------------------\n\n"
-            f"DETALHES TÉCNICOS DO ERRO (Traceback):\n"
-            f"{log_msg}\n"
-        )
-
-        # 5. Salva o arquivo fisicamente (usamos 'w' para criar um arquivo novo e limpo por crash)
-        try:
-            with open(caminho_log_seguro, "w", encoding="utf-8") as f:
-                f.write(texto_log)
-        except Exception:
-            pass  # Se o próprio sistema de log falhar por falta de permissão, ignoramos para não criar um loop de erros
+        # 1-5. Formata e grava o arquivo crash_log_*.txt (Camada 0 sem PySide6)
+        caminho_log = gravar_crash_log(exc_type, exc_value, exc_traceback)
 
         # 6. Exibe a caixa de aviso na interface ANTES de fechar o programa
         # Verifica se a QApplication ainda está rodando para podermos desenhar a janela
