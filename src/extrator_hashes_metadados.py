@@ -156,76 +156,6 @@ except ImportError:
     # Caso esteja rodando sem compilar (no PyCharm), o arquivo ainda pode não existir
     HASH_DO_CODIGO_FONTE = "Hash indisponível (Execução em modo IDE/Desenvolvimento)"
 
-# --- TENTATIVA DE IMPORTAR BIBLIOTECAS DE METADADOS ---
-try:
-    from PIL import Image
-    from PIL.ExifTags import GPSTAGS, TAGS
-
-    HAS_PIL = True
-except ImportError:
-    HAS_PIL = False
-    Image = GPSTAGS = TAGS = None
-
-try:
-    import cv2
-
-    HAS_CV2 = True
-except ImportError:
-    HAS_CV2 = False
-    cv2 = None
-
-try:
-    from pypdf import PdfReader
-
-    HAS_PYPDF = True
-except ImportError:
-    HAS_PYPDF = False
-    PdfReader = None
-
-try:
-    import olefile
-    HAS_OLEFILE = True
-except ImportError:
-    HAS_OLEFILE = False
-    olefile = None
-
-try:
-    import LnkParse3
-    HAS_LNKPARSE = True
-except ImportError:
-    HAS_LNKPARSE = False
-    LnkParse3 = None
-
-try:
-    import pefile
-    HAS_PEFILE = True
-except ImportError:
-    HAS_PEFILE = False
-    pefile = None
-
-try:
-    import extract_msg
-    HAS_EXTRACT_MSG = True
-except ImportError:
-    HAS_EXTRACT_MSG = False
-    extract_msg = None
-
-try:
-    from tinytag import TinyTag
-    HAS_TINYTAG = True
-except ImportError:
-    HAS_TINYTAG = False
-    TinyTag = None
-
-try:
-    from pymediainfo import MediaInfo
-    HAS_PYMEDIAINFO = True
-except ImportError:
-    HAS_PYMEDIAINFO = False
-    MediaInfo = None
-
-# ------------------------------------------------------
-
 from extrator.caminhos import (
     get_base_dir,
     obter_caminho_exe,
@@ -249,60 +179,42 @@ from extrator.config import (
     carregar_config,
     gravar_crash_log,
 )
+from extrator.forense.bibliotecas import (
+    Image,
+    GPSTAGS,
+    TAGS,
+    HAS_PIL,
+    cv2,
+    HAS_CV2,
+    PdfReader,
+    HAS_PYPDF,
+    olefile,
+    HAS_OLEFILE,
+    LnkParse3,
+    HAS_LNKPARSE,
+    pefile,
+    HAS_PEFILE,
+    extract_msg,
+    HAS_EXTRACT_MSG,
+    TinyTag,
+    HAS_TINYTAG,
+    MediaInfo,
+    HAS_PYMEDIAINFO,
+    inicializar_mimetypes,
+    obter_motor_magic,
+)
+from extrator.validacao.custodia import (
+    _reunir_hashes_quebrados_pdf,
+    ValidadorCustodia,
+    extrair_texto_arquivo_referencia,
+)
+from extrator.validacao.nfe import (
+    extrair_dados_nfe,
+    validar_chave_nfe,
+    validar_cnpj,
+)
 
 import mimetypes
-
-_MOTOR_MAGIC_CACHE = None
-_MIME_TYPES_CARREGADO = False  # Nova flag global de controle
-
-
-def inicializar_mimetypes(texto_saida=None):
-    """Garante que a base do mime.types seja lida do disco rígido apenas uma vez."""
-    global _MIME_TYPES_CARREGADO
-
-    # Se já foi carregado em uma extração anterior, sai instantaneamente (evita a lentidão)
-    if _MIME_TYPES_CARREGADO:
-        return
-
-    caminho_arquivo_mime = str(BASE_DIR / "magic" / "mime.types")
-    if os.path.exists(caminho_arquivo_mime):
-        # Força a leitura do arquivo limpo, impedindo que o Python varra o Registro do Windows
-        mimetypes.init(files=[caminho_arquivo_mime])
-    else:
-        if texto_saida is not None:
-            texto_saida.append("⚠️ AVISO FORENSE: Arquivo 'magic/mime.types' ausente!")
-            texto_saida.append(" ↳ O extrator usará as extensões registradas no sistema operacional host.")
-            texto_saida.append(" ↳ Os resultados podem variar dependendo dos softwares desta máquina.\n")
-        mimetypes.init()
-
-    _MIME_TYPES_CARREGADO = True
-
-
-def obter_motor_magic():
-    """Inicializa o libmagic apenas na primeira chamada e retorna a instância."""
-    global _MOTOR_MAGIC_CACHE
-
-    if _MOTOR_MAGIC_CACHE is not None:
-        return _MOTOR_MAGIC_CACHE
-
-    caminho_magic_dir = BASE_DIR / "magic"
-    caminho_db = str(caminho_magic_dir / "magic.mgc")
-
-    if hasattr(os, 'add_dll_directory') and caminho_magic_dir.exists():
-        os.add_dll_directory(str(caminho_magic_dir))
-
-    os.environ['PATH'] = str(caminho_magic_dir) + os.pathsep + os.environ.get('PATH', '')
-
-    magic = __import__('magic')
-
-    if os.path.exists(caminho_db):
-        # Utiliza a função global para blindar o caminho contra acentos no C runtime
-        caminho_db_seguro = obter_caminho_curto_dos(caminho_db)
-        _MOTOR_MAGIC_CACHE = magic.Magic(magic_file=caminho_db_seguro, mime=True)
-    else:
-        _MOTOR_MAGIC_CACHE = magic.Magic(mime=True)
-
-    return _MOTOR_MAGIC_CACHE
 
 
 ###################### BLOCO PARA GERAÇÃO DE HASH BIT A BIT DE UNIDADES (INÍCIO) ##########################
@@ -1657,38 +1569,6 @@ def obter_info_volume(caminho):
     return None
 
 
-def _reunir_hashes_quebrados_pdf(texto: str) -> str:
-    # 1. Limpa caracteres invisíveis que o extrator de PDF injeta secretamente
-    texto = re.sub(r'[\u200b\u200e\u200f\x00]', '', texto)
-
-    pos = 0
-    while True:
-        # Varre o documento procurando estritamente por PARES de hexadecimais contíguos
-        # a partir do ponteiro de posição atual 'pos'
-        match = re.search(r'([a-fA-F0-9]{10,})[\s\n\r]+([a-fA-F0-9]{10,})', texto[pos:])
-        if not match:
-            break
-
-        p1 = match.group(1)
-        p2 = match.group(2)
-        combinado = p1 + p2
-
-        # Se a soma dos dois pedaços resultar em um tamanho criptográfico padrão válido
-        if len(combinado) in {32, 40, 64, 96, 128}:
-            start_idx = pos + match.start()
-            end_idx = pos + match.end()
-            # Funde o hash quebrado eliminando a quebra de linha interna
-            texto = texto[:start_idx] + combinado + texto[end_idx:]
-            # Reseta o ponteiro para o início para garantir que quebras múltiplas encadeadas se resolvam
-            pos = 0
-        else:
-            # Caso o par encontrado não seja um hash partido (ex: um SHA-1 legítimo seguido de um SHA-256),
-            # movemos o ponteiro para frente ignorando o primeiro elemento para evitar loops infinitos.
-            pos += match.start() + len(p1)
-
-    return texto
-
-
 class TextEditCustodia(QTextEdit):
     """Caixa de texto customizada que aceita arquivos PDF/DOCX/XLSX/TXT via Drag & Drop."""
 
@@ -1819,99 +1699,8 @@ class TextEditCustodia(QTextEdit):
         except Exception:
             self.hash_arquivo_origem = "[Erro ao calcular hash]"
 
-        extensao = caminho.lower().split('.')[-1]
-        texto_extraido = ""
-
         try:
-            # 1. LEITURA DE PDF
-            if extensao == 'pdf':
-                reader = PdfReader(caminho)
-                for page in reader.pages:
-                    texto_pagina = page.extract_text()
-                    if texto_pagina:
-                        texto_extraido += texto_pagina + "\n"
-
-                texto_extraido = _reunir_hashes_quebrados_pdf(texto_extraido)
-
-                # Aviso de PDF Escaneado (Imagem)
-                if not texto_extraido.strip():
-                    texto_extraido = (
-                        "⚠️ [AVISO FORENSE]\n"
-                        "Nenhum texto digital detectado neste PDF.\n\n"
-                        "O arquivo parece ser um documento escaneado (composto apenas por imagens). "
-                        "Por favor, copie e cole os hashes do documento original manualmente aqui."
-                    )
-
-            # 2. LEITURA NATIVA DE WORD MODERNO (DOCX)
-            elif extensao == 'docx':
-                try:
-                    with zipfile.ZipFile(caminho) as z:
-                        xml_content = z.read('word/document.xml')
-                        tree = ET.fromstring(xml_content)
-                        textos = []
-                        # Itera sobre os parágrafos para não quebrar palavras ao meio
-                        for p_node in tree.iter():
-                            if p_node.tag.endswith('}p'):
-                                texto_paragrafo = ""
-                                for t_node in p_node.iter():
-                                    if t_node.tag.endswith('}t') and t_node.text:
-                                        texto_paragrafo += t_node.text
-                                if texto_paragrafo:
-                                    textos.append(texto_paragrafo)
-                        texto_extraido = "\n".join(textos)
-                except zipfile.BadZipFile:
-                    texto_extraido = "⚠️ Erro: O arquivo DOCX está corrompido."
-
-            # 3. LEITURA NATIVA DE EXCEL MODERNO (XLSX)
-            elif extensao == 'xlsx':
-                try:
-                    with zipfile.ZipFile(caminho) as z:
-                        textos = []
-                        # No Excel, os textos das células ficam salvos no sharedStrings.xml
-                        if 'xl/sharedStrings.xml' in z.namelist():
-                            xml_content = z.read('xl/sharedStrings.xml')
-                            tree = ET.fromstring(xml_content)
-                            for si_node in tree.iter():
-                                if si_node.tag.endswith('}si'):
-                                    texto_item = ""
-                                    for t_node in si_node.iter():
-                                        if t_node.tag.endswith('}t') and t_node.text:
-                                            texto_item += t_node.text
-                                    if texto_item:
-                                        textos.append(texto_item)
-                        texto_extraido = "\n".join(textos)
-                except zipfile.BadZipFile:
-                    texto_extraido = "⚠️ Erro: O arquivo XLSX está corrompido."
-
-            # 4. AVISO PARA FORMATOS LEGADOS (DOC / XLS)
-            elif extensao in ['doc', 'xls']:
-                texto_extraido = (
-                    f"⚠️ [FORMATO LEGADO NÃO SUPORTADO]\n"
-                    f"O formato (.{extensao}) possui uma estrutura binária fechada.\n\n"
-                    f"Para garantir a precisão da extração sem corromper os hashes, abra o arquivo no Office e "
-                    f"copie/cole o texto aqui, ou salve-o como PDF e arraste novamente."
-                )
-
-            # 5. ARQUIVOS DE TEXTO COMUNS (TXT, CSV)
-            else:
-                codificacoes_para_tentar = ['utf-8', 'utf-16', 'cp1252', 'latin-1']
-                texto_lido = False
-
-                for codificacao in codificacoes_para_tentar:
-                    try:
-                        # Tenta ler estritamente com a codificação atual da lista
-                        with open(caminho, 'r', encoding=codificacao) as f:
-                            texto_extraido = f.read()
-                        texto_lido = True
-                        break  # Se leu sem erro, quebra o loop
-                    except UnicodeDecodeError:
-                        continue  # Se deu erro de conversão, vai para a próxima codificação
-
-                # Se todas as tentativas falharem, faz a leitura forçada substituindo os erros
-                if not texto_lido:
-                    with open(caminho, 'r', encoding='utf-8', errors='replace') as f:
-                        texto_extraido = f.read()
-
+            texto_extraido = extrair_texto_arquivo_referencia(caminho)
             self.setPlainText(texto_extraido)
             # Imprime no console (se aberto) que o carregamento foi bem sucedido
             print(f"Relatório carregado: {os.path.basename(caminho)}")
@@ -1923,173 +1712,6 @@ class TextEditCustodia(QTextEdit):
         self.nome_arquivo_origem = None
         self.hash_arquivo_origem = None
         super().clear()
-
-
-class ValidadorCustodia:
-    """Implementa a validação por agrupamento de blocos de hashes sequenciais (Apartamentos Criptográficos)."""
-
-    def __init__(self, texto_referencia: str, is_pdf: bool = False):
-        # 🔥 PROTEÇÃO TOTAL: Executa a cura de hashes partidos diretamente na entrada do texto.
-        # Isto garante que mesmo um Ctrl+V de um PDF limpe os caracteres invisíveis e junte o SHA-512.
-        texto_curado = _reunir_hashes_quebrados_pdf(texto_referencia)
-
-        self.linhas = [linha.strip() for linha in texto_curado.splitlines()]
-        self.is_pdf = is_pdf
-
-        # Padrões com 'word boundaries' para identificar tamanhos exatos de hashes hexadecimais
-        self.padroes = {
-            "MD5": r'\b[a-fA-F0-9]{32}\b',
-            "SHA-1": r'\b[a-fA-F0-9]{40}\b',
-            "SHA-256": r'\b[a-fA-F0-9]{64}\b',
-            "SHA-384": r'\b[a-fA-F0-9]{96}\b',
-            "SHA-512": r'\b[a-fA-F0-9]{128}\b'
-        }
-
-        self.blocos = []
-        self._mapear_texto()
-
-    def _mapear_texto(self):
-        """Varre o texto linearmente e fecha o bloco atual sempre que qualquer algoritmo se repetir."""
-        bloco_atual = {}
-
-        for linha in self.linhas:
-            if not linha:
-                continue
-
-            # Localiza os hashes mantendo a ordem de leitura horizontal (esquerda para a direita)
-            hashes_linha = []
-            for algo, padrao in self.padroes.items():
-                for match in re.finditer(padrao, linha):
-                    hashes_linha.append({
-                        'algo': algo,
-                        'valor': match.group().upper(),
-                        'pos': match.start()
-                    })
-
-            # Ordena os tokens encontrados na mesma linha
-            hashes_linha.sort(key=lambda x: x['pos'])
-
-            for item in hashes_linha:
-                algo = item['algo']
-                valor = item['valor']
-
-                # INTELEGÊNCIA CÍCLICA: se o algoritmo já existe no bloco, o ciclo mudou de arquivo.
-                if algo in bloco_atual:
-                    self.blocos.append(bloco_atual)
-                    bloco_atual = {}
-
-                bloco_atual[algo] = valor
-
-        # Registra o último apartamento gerado caso não esteja vazio
-        if bloco_atual:
-            self.blocos.append(bloco_atual)
-
-    def validar(self, caminho_arquivo: str, hashes_calculados: dict) -> tuple[int, str]:
-        """Valida se TODOS os hashes calculados coexistem harmoniosamente dentro de um mesmo bloco."""
-        nome_arquivo_atual = os.path.basename(caminho_arquivo)
-
-        # Filtra o CRC32 do escopo da custódia para mitigar falsos positivos estruturais
-        algos_para_validar = {algo: val for algo, val in hashes_calculados.items() if algo != "CRC32"}
-        if not algos_para_validar:
-            return 3, "❌ DIVERGÊNCIA - Nenhum algoritmo criptográfico forte disponível para validação de custódia."
-
-        bloco_candidato = None
-        algos_conferem = []
-        algos_falharam = []
-
-        # Localiza qual bloco "reivindica" a autoria deste arquivo (possui pelo menos um hash idêntico)
-        for bloco in self.blocos:
-            reivindicado = False
-            for algo, val_calc in algos_para_validar.items():
-                if algo in bloco and bloco[algo] == val_calc:
-                    reivindicado = True
-                    break
-
-            if reivindicado:
-                bloco_candidato = bloco
-                # Uma vez achado o bloco correspondente, auditamos a integridade de TODOS os outros hashes nele
-                for algo, val_calc in algos_para_validar.items():
-                    if algo in bloco:
-                        if bloco[algo] == val_calc:
-                            algos_conferem.append(algo)
-                        else:
-                            algos_falharam.append(algo)
-                break
-
-        if bloco_candidato:
-            # Sincroniza dados com o dicionário de resumo exigido pela GUI principal do programa
-            if not hasattr(self, 'arquivos_validados_dict'):
-                self.arquivos_validados_dict = {}
-            if nome_arquivo_atual not in self.arquivos_validados_dict:
-                self.arquivos_validados_dict[nome_arquivo_atual] = {}
-
-            for a in algos_conferem:
-                self.arquivos_validados_dict[nome_arquivo_atual][a] = algos_para_validar[a]
-
-            # Se achou o bloco mas houve divergência interna entre os tipos de hashes (Vulnerabilidade Inversão)
-            if algos_falharam:
-                texto_conferem = ' e '.join(algos_conferem) if len(algos_conferem) < 3 else ', '.join(
-                    algos_conferem[:-1]) + ' e ' + algos_conferem[-1]
-                texto_falhos = ' e '.join(algos_falharam) if len(algos_falharam) < 3 else ', '.join(
-                    algos_falharam[:-1]) + ' e ' + algos_falharam[-1]
-                sufixo = 's' if len(algos_conferem) > 1 else ''
-                return 4, f"⚠️ ALERTA PARCIAL - {texto_conferem} validado{sufixo}, mas houve DIVERGÊNCIA no {texto_falhos} dentro do mesmo bloco de custódia."
-
-            texto_algos = ' e '.join(algos_conferem) if len(algos_conferem) < 3 else ', '.join(
-                algos_conferem[:-1]) + ' e ' + algos_conferem[-1]
-            sufixo = 's' if len(algos_conferem) > 1 else ''
-            return 1, f"✅ CONFERE - {texto_algos} validado{sufixo}."
-
-        return 3, "❌ DIVERGÊNCIA - Nenhum hash calculado para este arquivo consta na relação original da Cadeia de Custódia."
-
-    def validar_hash_simples(self, hashes_calculados: dict) -> tuple[int, str]:
-        """Aplica a mesma regra de integridade de blocos para mídias em processamento RAW."""
-        algos_para_validar = {algo: val for algo, val in hashes_calculados.items() if algo != "CRC32"}
-        if not algos_para_validar:
-            return 3, "❌ NÃO CONFERE - Nenhum algoritmo criptográfico forte disponível para validação da unidade."
-
-        bloco_candidato = None
-        algos_conferem = []
-        algos_falharam = []
-
-        for bloco in self.blocos:
-            reivindicado = False
-            for algo, val_calc in algos_para_validar.items():
-                if algo in bloco and bloco[algo] == val_calc:
-                    reivindicado = True
-                    break
-
-            if reivindicado:
-                bloco_candidato = bloco
-                for algo, val_calc in algos_para_validar.items():
-                    if algo in bloco:
-                        if bloco[algo] == val_calc:
-                            algos_conferem.append(algo)
-                        else:
-                            algos_falharam.append(algo)
-                break
-
-        if bloco_candidato:
-            texto_algos = " e ".join(algos_conferem) if len(algos_conferem) < 3 else ", ".join(
-                algos_conferem[:-1]) + " e " + algos_conferem[-1]
-            sufixo = "s" if len(algos_conferem) > 1 else ""
-
-            if algos_falharam:
-                texto_falhos = " e ".join(algos_falharam) if len(algos_falharam) < 3 else ", ".join(
-                    algos_falharam[:-1]) + " e " + algos_falharam[-1]
-                return 2, f"⚠️ ALERTA PARCIAL - Hash{sufixo} confere ({texto_algos}), mas houve DIVERGÊNCIA no {texto_falhos} dentro do mesmo bloco de custódia."
-
-            return 1, f"✅ CONFERE - Hash{sufixo} ({texto_algos}) localizado{sufixo} no documento de custódia."
-
-        return 3, "❌ NÃO CONFERE / NENHUM HASH DA UNIDADE LOCALIZADO NO TEXTO"
-
-    def obter_lista_limpa(self) -> list:
-        """Estrutura os apartamentos criptográficos detectados de forma clara no log final da tela."""
-        lista_limpa = []
-        for idx, bloco in enumerate(self.blocos):
-            hashes_str = " | ".join([f"{algo}: {val}" for algo, val in bloco.items()])
-            lista_limpa.append(f"📦 Bloco #{idx + 1}   |   {hashes_str}")
-        return lista_limpa
 
 
 class WorkerExtracao(QThread):
@@ -2333,179 +1955,13 @@ class WorkerExtracao(QThread):
             return {'sucesso': False, 'erro': repr(e)}
 
     def _extrair_dados_nfe(self, caminho_arquivo, mime_real=None):
-        caminho_seguro = obter_caminho_curto_dos(caminho_arquivo)
-
-        """Busca Número e Chave de Acesso de Notas Fiscais mapeando o formato real (Magic Bytes)."""
-        extensao_original = str(caminho_arquivo).lower().split('.')[-1]
-        extensao_operacional = extensao_original
-        resultados = []
-        texto_bruto = ""
-
-        # Sobrescreve a extensão operacional com base no MIME Type real detectado (Fura o disfarce)
-        if mime_real:
-            if 'application/pdf' in mime_real:
-                extensao_operacional = 'pdf'
-            elif 'wordprocessingml' in mime_real:
-                extensao_operacional = 'docx'
-            elif 'spreadsheetml' in mime_real:
-                extensao_operacional = 'xlsx'
-            elif any(m in mime_real for m in ['text/', 'message/rfc822', 'application/xml', 'application/json']):
-                extensao_operacional = 'txt'
-
-        try:
-            # ==========================================
-            # 1. EXTRAÇÃO DE TEXTO BRUTO (Todos os formatos)
-            # ==========================================
-            if extensao_operacional == 'pdf' and HAS_PYPDF:
-                reader = PdfReader(caminho_seguro)
-                for page in reader.pages:
-                    txt = page.extract_text()
-                    if txt: texto_bruto += txt + " "
-
-                # Se após varrer o PDF inteiro não houver nenhum caractere, é um PDF Escaneado/Imagem
-                if not texto_bruto.strip():
-                    return [{"erro_pdf_imagem": True}]
-
-            elif extensao_operacional == 'docx':
-                try:
-                    with zipfile.ZipFile(caminho_seguro) as z:
-                        xml_content = z.read('word/document.xml')
-                        tree = ET.fromstring(xml_content)
-                        textos = [node.text for node in tree.iter() if node.tag.endswith('}t') and node.text]
-                        texto_bruto = " ".join(textos)
-                except Exception:
-                    pass
-
-            elif extensao_operacional == 'xlsx':
-                try:
-                    with zipfile.ZipFile(caminho_arquivo) as z:
-                        if 'xl/sharedStrings.xml' in z.namelist():
-                            xml_content = z.read('xl/sharedStrings.xml')
-                            tree = ET.fromstring(xml_content)
-                            textos = [node.text for node in tree.iter() if node.tag.endswith('}t') and node.text]
-                            texto_bruto = " ".join(textos)
-                except Exception:
-                    pass
-
-            elif extensao_operacional in ['txt', 'csv', 'json', 'log', 'eml', 'xml']:
-                codificacoes = ['utf-8', 'utf-16', 'cp1252', 'latin-1']
-                for cod in codificacoes:
-                    try:
-                        with open(caminho_seguro, 'r', encoding=cod) as f:
-                            texto_bruto = f.read()
-                        break
-                    except UnicodeDecodeError:
-                        continue
-                if not texto_bruto:
-                    with open(caminho_arquivo, 'r', encoding='utf-8', errors='replace') as f:
-                        texto_bruto = f.read()
-
-            # ==========================================
-            # 2. EXTRAÇÃO VIA REGEX E VALIDAÇÃO (Módulo 11)
-            # ==========================================
-            if texto_bruto:
-                blocos_processados = set()
-
-                # Varre o texto atrás de blocos contínuos de 44 OU MAIS dígitos
-                for match_bloco in re.finditer(r'(?:\d[\s.-]*){44,}', texto_bruto):
-                    bloco_limpo = re.sub(r'[^\d]', '', match_bloco.group(0))
-
-                    if bloco_limpo in blocos_processados:
-                        continue
-                    blocos_processados.add(bloco_limpo)
-
-                    nota_valida_encontrada = False
-
-                    # Desliza uma janela de 44 dígitos ao longo do bloco inteiro
-                    for i in range(len(bloco_limpo) - 43):
-                        candidata = bloco_limpo[i:i + 44]
-
-                        if self._validar_chave_nfe(candidata):
-                            numero = candidata[25:34]
-                            resultados.append({"chave": candidata, "numero": numero, "valida": True})
-                            nota_valida_encontrada = True
-                            break  # Encontrou a chave válida, interrompe a varredura neste bloco
-
-                    # Se nenhuma sequência dentro do bloco passar na validação, devolve o bloco completo
-                    if not nota_valida_encontrada:
-                        resultados.append({"chave": bloco_limpo, "numero": None, "valida": False})
-
-            return resultados if resultados else None
-
-        except Exception:
-            pass
-
-        return None
+        return extrair_dados_nfe(caminho_arquivo, mime_real)
 
     def _validar_chave_nfe(self, chave_completa: str) -> bool:
-        """Valida o Dígito Verificador (Módulo 11) de uma Chave de Acesso SEFAZ."""
-        # Passo 1: Validação básica estrutural
-        if not chave_completa or len(chave_completa) != 44 or not chave_completa.isdigit():
-            return False
-
-        # Validação estrutural de campos fixos da SEFAZ
-        uf = int(chave_completa[0:2])
-        if uf < 11 or uf > 53:
-            return False
-
-        mes = int(chave_completa[4:6])
-        if mes < 1 or mes > 12:
-            return False
-
-        modelos_validos = {"55", "57", "58", "59", "65", "67"}
-        if chave_completa[20:22] not in modelos_validos:
-            return False
-
-        soma = 0
-        peso = 2
-
-        # Passo 2: Multiplicação e Soma (da direita para a esquerda, ignorando o 44º dígito)
-        for i in range(42, -1, -1):
-            soma += int(chave_completa[i]) * peso
-            peso += 1
-            if peso > 9:
-                peso = 2  # Reinicia o ciclo de pesos
-
-        # Passos 3 e 4: Divisão, Resto e Definição do DV
-        resto = soma % 11
-        dv_calculado = 0 if resto in (0, 1) else 11 - resto
-
-        # Passo 5: Confronto dos valores do DV Geral da Chave
-        if dv_calculado != int(chave_completa[43]):
-            return False
-
-        # Passo 6: Extração e Validação do CNPJ Embutido
-        # O CNPJ na chave padrão SEFAZ está entre as posições 7 e 20 (índices 6 a 19)
-        cnpj_embutido = chave_completa[6:20]
-
-        return self._validar_cnpj(cnpj_embutido)
+        return validar_chave_nfe(chave_completa)
 
     def _validar_cnpj(self, cnpj: str) -> bool:
-        """Valida a estrutura e os dígitos verificadores de um CNPJ."""
-        if not cnpj or len(cnpj) != 14 or not cnpj.isdigit():
-            return False
-
-        # Rejeita falsos positivos clássicos onde todos os números são iguais (ex: 00000000000000)
-        # Esses números passam matematicamente no Módulo 11, mas são CNPJs inválidos.
-        if cnpj == cnpj[0] * 14:
-            return False
-
-        # Validação do 1º Dígito Verificador
-        pesos_1 = [5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2]
-        soma_1 = sum(int(cnpj[i]) * pesos_1[i] for i in range(12))
-        dv_1 = 11 - (soma_1 % 11)
-        dv_1 = 0 if dv_1 >= 10 else dv_1
-
-        if int(cnpj[12]) != dv_1:
-            return False
-
-        # Validação do 2º Dígito Verificador
-        pesos_2 = [6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2]
-        soma_2 = sum(int(cnpj[i]) * pesos_2[i] for i in range(13))
-        dv_2 = 11 - (soma_2 % 11)
-        dv_2 = 0 if dv_2 >= 10 else dv_2
-
-        return int(cnpj[13]) == dv_2
+        return validar_cnpj(cnpj)
 
     def run(self):
         # Isso garante que a interface, o log, as coordenadas e os duplicados fiquem com o nome bonito
