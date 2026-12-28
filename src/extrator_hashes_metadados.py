@@ -288,6 +288,17 @@ from extrator.aquisicao.write_blocker import (
     verificar_status_wb,
     definir_write_blocker_registro,
 )
+from extrator.exportacao.csv_nfe import exportar_notas_fiscais_csv
+from extrator.exportacao.kml import (
+    extrair_pontos_unicos,
+    salvar_kml_poligono,
+    salvar_kml_pontos,
+)
+from extrator.atualizacoes import (
+    executar_atualizacao_automatica,
+    iniciar_checagem_atualizacoes,
+    iniciar_checagem_notas_desenvolvedor,
+)
 
 import mimetypes
 
@@ -1860,51 +1871,7 @@ class JanelaHashes(QWidget):
 
         if caminho_arquivo:
             try:
-                import csv
-                # Dicionários de tradução forense
-                MAPA_UF = {
-                    '11': 'Rondônia (RO)', '12': 'Acre (AC)', '13': 'Amazonas (AM)', '14': 'Roraima (RR)',
-                    '15': 'Pará (PA)', '16': 'Amapá (AP)', '17': 'Tocantins (TO)', '21': 'Maranhão (MA)',
-                    '22': 'Piauí (PI)', '23': 'Ceará (CE)', '24': 'Rio Grande do Norte (RN)',
-                    '25': 'Paraíba (PB)', '26': 'Pernambuco (PE)', '27': 'Alagoas (AL)', '28': 'Sergipe (SE)',
-                    '29': 'Bahia (BA)', '31': 'Minas Gerais (MG)', '32': 'Espírito Santo (ES)',
-                    '33': 'Rio de Janeiro (RJ)', '35': 'São Paulo (SP)', '41': 'Paraná (PR)',
-                    '42': 'Santa Catarina (SC)', '43': 'Rio Grande do Sul (RS)', '50': 'Mato Grosso do Sul (MS)',
-                    '51': 'Mato Grosso (MT)', '52': 'Goiás (GO)', '53': 'Distrito Federal (DF)'
-                }
-
-                MAPA_MODELO = {
-                    '55': 'NF-e', '57': 'CT-e', '58': 'MDF-e', '59': 'CF-e-SAT', '65': 'NFC-e', '67': 'CT-e OS'
-                }
-
-                # utf-8-sig injeta o BOM, forçando o Excel a ler acentos e colunas automaticamente
-                with open(caminho_arquivo, mode='w', newline='', encoding='utf-8-sig') as arquivo_csv:
-                    writer = csv.writer(arquivo_csv, delimiter=';')
-
-                    # Cabeçalho da Planilha
-                    writer.writerow(
-                        ["Arquivo de Origem", "Chave de Acesso", "UF", "Mês/Ano", "CNPJ Emitente", "Modelo", "Série",
-                         "Número da Nota"])
-
-                    for nf in self.notas_fiscais_extraidas:
-                        arquivo = nf.get('arquivo', '')
-                        chave = nf.get('chave', '')
-                        numero = nf.get('numero', '')
-
-                        uf = mes_ano = cnpj = modelo = serie = ""
-
-                        if chave and len(chave) == 44:
-                            cod_uf = chave[0:2]
-                            uf = MAPA_UF.get(cod_uf, cod_uf)
-                            mes_ano = f"{chave[4:6]}/20{chave[2:4]}"
-                            cnpj = f"{chave[6:8]}.{chave[8:11]}.{chave[11:14]}/{chave[14:18]}-{chave[18:20]}"
-                            cod_modelo = chave[20:22]
-                            modelo = MAPA_MODELO.get(cod_modelo, cod_modelo)
-                            serie = str(int(chave[22:25]))
-
-                        # Grava de forma a preservar os zeros usando marcação de string no Excel (opcional) ou texto direto
-                        writer.writerow([arquivo, f'="{chave}"' if chave else "", uf, mes_ano, cnpj, modelo, serie,
-                                         f'="{numero}"' if numero else ""])
+                exportar_notas_fiscais_csv(caminho_arquivo, self.notas_fiscais_extraidas)
 
                 QMessageBox.information(self, "Sucesso",
                                         "Dados exportados com sucesso para planilha compatível com Excel!")
@@ -2878,77 +2845,11 @@ class JanelaHashes(QWidget):
         if checked:
             self.chk_metadados.setChecked(False)
 
-    TESTE_LOCAL_NOTAS_DESENVOLVIMENTO = False
-    if TESTE_LOCAL_NOTAS_DESENVOLVIMENTO:
-        def checar_notas_desenvolvedor(self):
-            """Busca o arquivo notas_desenvolvimento.md LOCALMENTE (MODO DE TESTE)."""
-
-            def _worker():
-                try:
-                    import os
-                    import hashlib
-
-                    # Aponta para o arquivo na mesma pasta do seu script
-                    caminho_local = BASE_DIR.parent / "notas_desenvolvimento.md"
-
-                    if caminho_local.exists():
-                        # Abre e lê o arquivo local
-                        with open(caminho_local, 'r', encoding='utf-8') as f:
-                            conteudo = f.read().strip()
-
-                        # Se o arquivo não estiver em branco
-                        if conteudo:
-                            # O hash engana o sistema para achar que é uma nota nova
-                            hash_conteudo = hashlib.md5(conteudo.encode('utf-8')).hexdigest()
-
-                            # (Opcional) Truque: forçar um hash aleatório garante que a janela SEMPRE
-                            # apareça em cada execução de teste, ignorando o salvamento no config.dat
-                            import uuid
-                            hash_conteudo = uuid.uuid4().hex
-
-                            self.sinal_nota_desenvolvedor.emit(conteudo, hash_conteudo)
-                    else:
-                        if DEBUG_MESSAGES:
-                            print(f"[DEBUG] Arquivo de teste não encontrado em: {caminho_local}")
-
-                except Exception as e:
-                    if DEBUG_MESSAGES:
-                        print(f"[DEBUG] Erro ao ler nota local: {e}")
-
-            import threading
-            t = threading.Thread(target=_worker, daemon=True)
-            t.start()
-    else:
-        def checar_notas_desenvolvedor(self):
-            """Busca o arquivo notas_desenvolvimento.md no GitHub de forma assíncrona."""
-            url = f"https://raw.githubusercontent.com/{USUARIO}/{REPOSITORIO}/master/notas_desenvolvimento.md"
-
-            def _worker():
-                try:
-                    import urllib.request
-                    import ssl
-                    import hashlib
-
-                    contexto_ssl = ssl._create_unverified_context()
-                    req = urllib.request.Request(url, headers={'User-Agent': 'Mozilla/5.0'})
-
-                    with urllib.request.urlopen(req, timeout=10, context=contexto_ssl) as response:
-                        conteudo = response.read().decode('utf-8').strip()
-
-                    # Se o arquivo existir e não estiver em branco
-                    if conteudo:
-                        # Cria um hash MD5 do texto. Se houver mudanças no aviso, o hash muda e a nota volta a aparecer.
-                        hash_conteudo = hashlib.md5(conteudo.encode('utf-8')).hexdigest()
-                        self.sinal_nota_desenvolvedor.emit(conteudo, hash_conteudo)
-
-                except Exception as e:
-                    # Se der erro 404 (arquivo não existe ainda) ou faltar internet, ignora silenciosamente.
-                    if DEBUG_MESSAGES:
-                        print(f"[DEBUG] Erro ao checar notas do desenvolvedor: {e}")
-
-            import threading
-            t = threading.Thread(target=_worker, daemon=True)
-            t.start()
+    def checar_notas_desenvolvedor(self):
+        """Busca o arquivo notas_desenvolvimento.md no GitHub (ou localmente em modo teste) de forma assíncrona."""
+        iniciar_checagem_notas_desenvolvedor(
+            on_nota_encontrada=self.sinal_nota_desenvolvedor.emit,
+        )
 
     def _exibir_nota_desenvolvedor(self, conteudo, hash_conteudo):
         """Exibe o popup e lida com a escolha do usuário baseada no hash do aviso."""
@@ -3010,60 +2911,11 @@ class JanelaHashes(QWidget):
 
     def checar_atualizacoes(self, manual=False):
         """Checa na API do GitHub se há uma nova Release publicada e obtém o link do ZIP."""
-        url = f"https://api.github.com/repos/{USUARIO}/{REPOSITORIO}/releases/latest"
-
-        def _worker():
-            try:
-                import urllib.request
-                import json
-                import ssl
-
-                # Cria o contexto para contornar bloqueios de proxy/SSL corporativo
-                contexto_ssl = ssl._create_unverified_context()
-
-                req = urllib.request.Request(url, headers={'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)'})
-
-                with urllib.request.urlopen(req, timeout=10, context=contexto_ssl) as response:
-                    dados = json.loads(response.read().decode('utf-8'))
-
-                versao_github_bruta = dados.get('tag_name', '')
-                url_download_pagina = dados.get('html_url', LINK_GITHUB)
-                notas_lancamento = dados.get('body', 'Sem notas de lançamento disponíveis.')
-
-                # Busca o link direto do arquivo ZIP nos anexos da release
-                url_download_zip = ""
-                for asset in dados.get('assets', []):
-                    if asset.get('name', '').endswith('.zip'):
-                        url_download_zip = asset.get('browser_download_url', '')
-                        break
-
-                match_gh = re.search(r'(\d+\.\d+\.\d+)', versao_github_bruta)
-                match_local = re.search(r'(\d+\.\d+\.\d+)', VERSAO_APP)
-
-                if match_gh and match_local:
-                    str_gh = match_gh.group(1)
-                    str_local = match_local.group(1)
-                    tup_gh = tuple(map(int, str_gh.split('.')))
-                    tup_local = tuple(map(int, str_local.split('.')))
-
-                    if tup_gh > tup_local:
-                        self.sinal_atualizacao.emit(versao_github_bruta, url_download_pagina, notas_lancamento, url_download_zip)
-                        if manual:
-                            self.sinal_atualizacao_manual.emit(True, "")
-                    else:
-                        if manual:
-                            self.sinal_atualizacao_manual.emit(False, f"Você já está utilizando a versão mais recente do {NOME_APP} (v.{VERSAO_APP}).")
-
-            except Exception as e:
-                if manual:
-                    self.sinal_atualizacao_manual.emit(False, f"Falha ao se conectar com o servidor para checar atualização:\n{e}")
-                # Opcional: printar o erro caso o DEBUG_MESSAGES esteja ativado
-                if DEBUG_MESSAGES:
-                    print(f"[DEBUG] Falha ao checar atualização: {e}")
-
-        import threading
-        t = threading.Thread(target=_worker, daemon=True)
-        t.start()
+        iniciar_checagem_atualizacoes(
+            manual=manual,
+            on_atualizacao=self.sinal_atualizacao.emit,
+            on_resultado_manual=self.sinal_atualizacao_manual.emit,
+        )
 
     def _exibir_alerta_atualizacao(self, nova_versao, link_pagina, notas_lancamento, url_zip):
         # Salva o link e a versão para usarmos depois que o usuário clicar no botão
@@ -3213,11 +3065,6 @@ class JanelaHashes(QWidget):
 
     def atualizar_programa_automaticamente(self, url_download_zip, nova_versao):
         """Baixa o ZIP da release e extrai em uma nova pasta ao lado da atual (Side-by-Side)."""
-
-        # Inicializa as variáveis para o bloco de limpeza (evita alertas da IDE)
-        caminho_zip = None
-        pasta_extracao = None
-
         self.texto_saida.clear()
         self.travar_interface()
 
@@ -3225,203 +3072,126 @@ class JanelaHashes(QWidget):
         self.texto_saida.append("⏳ PREPARANDO NOVA VERSÃO... POR FAVOR, AGUARDE.")
         self.texto_saida.append("=======================================================\n")
 
-        try:
-            # Descobre a pasta onde a versão atual está guardada
-            if is_running_compiled():
-                pasta_atual_programa = os.path.dirname(obter_caminho_exe())
-            else:
-                pasta_atual_programa = os.path.dirname(os.path.abspath(__file__))
+        def _ao_progresso(mensagem, processar_eventos=False):
+            self.texto_saida.append(mensagem)
+            if processar_eventos:
+                QApplication.processEvents()
 
-            diretorio_pai = os.path.dirname(pasta_atual_programa)
+        resultado = executar_atualizacao_automatica(
+            url_download_zip,
+            nova_versao,
+            on_progresso=_ao_progresso,
+        )
 
-            # Formata o nome da nova pasta baseada na versão do GitHub
-            # 1. Limpa a versão que vem do GitHub para garantir que teremos só os números (ex: "5.0.1")
-            nova_versao_numeros = nova_versao.lower().replace('v', '').strip()
-            if nova_versao_numeros.startswith('.'):  # Remove ponto extra se vier "v.5.0.1"
-                nova_versao_numeros = nova_versao_numeros[1:]
+        status = resultado["status"]
+        pasta_extracao = resultado["pasta_extracao"]
+        erro = resultado["erro"]
 
-            # 2. Monta o nome exato no seu padrão
-            nome_nova_pasta = f"Extrator_ERS-IC-SP-NIC_v{nova_versao_numeros}"
-
-            pasta_extracao = os.path.join(diretorio_pai, nome_nova_pasta)
-
-            pasta_temp = tempfile.gettempdir()
-            caminho_zip = os.path.join(pasta_temp, f"extrator_update_{nova_versao_numeros}.zip")
-
-            pasta_extracao = obter_caminho_curto_dos(pasta_extracao)
-            caminho_zip = obter_caminho_curto_dos(caminho_zip)
-
-            # 1. Baixar
-            self.texto_saida.append("📥 1/3 - Baixando a nova versão do GitHub...")
-            QApplication.processEvents()
-
-            import urllib.request
-            import ssl
-            contexto_ssl = ssl._create_unverified_context()  # Evita erros de proxy em redes policiais
-
-            req = urllib.request.Request(url_download_zip, headers={'User-Agent': 'Mozilla/5.0'})
-            with urllib.request.urlopen(req, context=contexto_ssl) as response, open(caminho_zip, 'wb') as out_file:
-                out_file.write(response.read())
-
-            # 2. Descompactar
-            self.texto_saida.append(f"📦 2/3 - Extraindo arquivos para a nova pasta:\n   ↳ {pasta_extracao}")
-            QApplication.processEvents()
-
-            # --- 1. PREPARAÇÃO DO DIRETÓRIO (DELEÇÃO SE EXISTIR) ---
-            if os.path.exists(pasta_extracao):
-                import shutil
-                try:
-                    # Tenta excluir a pasta da atualização anterior sem silenciar erros
-                    shutil.rmtree(pasta_extracao)
-                except Exception as e:
-                    # Se falhar (ex: pasta aberta no Explorer, arquivo em uso), alerta e aborta
-                    msg_erro = QMessageBox(self)
-                    msg_erro.setWindowTitle("Erro na Atualização")
-                    msg_erro.setIcon(QMessageBox.Icon.Critical)
-                    msg_erro.setText(
-                        "<span style='font-size: 11pt;'><b>Falha ao preparar o diretório de destino.</b></span>")
-                    msg_erro.setInformativeText(
-                        f"<p style='line-height: 1.4;'>"
-                        f"Não foi possível limpar a pasta de atualização anterior:<br><i>{pasta_extracao}</i><br><br>"
-                        "<b>Motivo Provável:</b> A pasta está aberta no Windows Explorer ou o novo extrator já está em execução em segundo plano.<br><br>"
-                        "<b>Solução:</b> Feche todas as janelas do Windows Explorer, certifique-se de que a nova versão não está rodando e clique em Atualizar novamente.<br><br>"
-                        f"<span style='font-size: 9pt; color: #888888;'>Detalhe Técnico: {str(e)}</span>"
-                        f"</p>"
-                    )
-
-                    is_dark = hasattr(self, "chk_modo_escuro") and self.chk_modo_escuro.isChecked()
-                    if is_dark:
-                        msg_erro.setStyleSheet(
-                            "QMessageBox { background-color: #2b2b2b; color: #f0f0f0; } QLabel { color: #f0f0f0; } QPushButton { background-color: #3c3f41; color: #f0f0f0; padding: 6px 15px; }")
-
-                    msg_erro.exec()
-                    self.texto_saida.append(
-                        "\n❌ Atualização abortada: Diretório de destino bloqueado pelo Windows.")
-                    self.destravar_interface()  # Destrava a tela para o usuário
-                    return  # 🛑 ABORTA A FUNÇÃO AQUI
-
-            # --- 2. EXTRAÇÃO DO ARQUIVO ZIP ---
-            try:
-                import zipfile
-                with zipfile.ZipFile(caminho_zip, 'r') as zip_ref:
-                    zip_ref.extractall(pasta_extracao)
-
-                # Apaga o zip baixado após extrair com sucesso
-                os.remove(caminho_zip)
-
-            except Exception as e:
-                # Se a extração falhar (ex: falta de permissão, bloqueio de antivírus), alerta e aborta
-                msg_erro = QMessageBox(self)
-                msg_erro.setWindowTitle("Erro na Descompactação")
-                msg_erro.setIcon(QMessageBox.Icon.Critical)
-                msg_erro.setText(
-                    "<span style='font-size: 11pt;'><b>Falha ao descompactar os arquivos da atualização.</b></span>")
-                msg_erro.setInformativeText(
-                    f"<p style='line-height: 1.4;'>"
-                    f"Ocorreu um erro ao tentar salvar a nova versão na pasta:<br><i>{pasta_extracao}</i><br><br>"
-                    "<b>Motivo Provável:</b> Bloqueio de permissão de escrita pelo Windows, falta de espaço em disco ou interferência do Antivírus.<br><br>"
-                    "<b>Solução:</b> Verifique as permissões da pasta onde o extrator está instalado e tente novamente.<br><br>"
-                    f"<span style='font-size: 9pt; color: #888888;'>Detalhe Técnico: {str(e)}</span>"
-                    f"</p>"
-                )
-
-                is_dark = hasattr(self, "chk_modo_escuro") and self.chk_modo_escuro.isChecked()
-                if is_dark:
-                    msg_erro.setStyleSheet(
-                        "QMessageBox { background-color: #2b2b2b; color: #f0f0f0; } QLabel { color: #f0f0f0; } QPushButton { background-color: #3c3f41; color: #f0f0f0; padding: 6px 15px; }")
-
-                msg_erro.exec()
-                self.texto_saida.append("\n❌ Atualização abortada: Falha na gravação/descompactação dos arquivos.")
-                self.destravar_interface()  # Destrava a tela para o usuário
-                return  # 🛑 ABORTA A FUNÇÃO AQUI
-
-            # --- MIGRAÇÃO DO ARQUIVO DE CONFIGURAÇÕES ---
-            try:
-                caminho_config_atual = os.path.join(pasta_atual_programa, "config.dat")
-                caminho_config_novo = os.path.join(pasta_extracao, "config.dat")
-
-                if os.path.exists(caminho_config_atual):
-                    import shutil
-                    shutil.copy2(caminho_config_atual, caminho_config_novo)
-                    self.texto_saida.append("   ↳ Configurações do usuário migradas com sucesso.")
-            except Exception as e:
-                self.texto_saida.append(
-                    f"   ↳ Aviso: Não foi possível migrar as preferências (config.dat). Detalhe: {e}")
-
-            # 3. Conclusão
-            self.texto_saida.append("\n✅ 3/3 - ATUALIZAÇÃO CONCLUÍDA COM SUCESSO!")
-            QApplication.processEvents()
-
-            # --- AVISO BLOQUEANTE ANTES DE FECHAR COM ORIENTAÇÃO DE ATALHOS ---
-            msg_conclusao = QMessageBox(self)
-            msg_conclusao.setWindowTitle("Atualização Concluída")
-
-            # Título levemente maior
-            msg_conclusao.setText("<span style='font-size: 13pt;'><b>O extrator foi atualizado com sucesso!</b></span>")
-
-            msg_conclusao.setInformativeText(
-                "<p style='font-size: 11pt; line-height: 1.4;'>"
-                "A nova versão foi salva em uma pasta separada ao lado da atual, preservando sua segurança.<br><br>"
-                "Ao clicar em 'OK', o Windows Explorer será aberto mostrando o diretório com o novo <b>extrator_hashes_metadados.exe</b>. "
-                "Para evitar confusão e liberar espaço no disco, recomendamos que você apague a pasta da versão antiga manualmente.<br><br>"
-                "⚠️ <b>IMPORTANTE:</b> Como o caminho do programa mudou, lembre-se de <b>refazer seus atalhos</b> na Área de Trabalho e/ou "
-                "<b>vincular novamente o ícone do extrator</b> na Barra de Tarefas do Windows se costuma utilizá-lo fixado lá.<br><br>"
-                "O extrator antigo será encerrado agora."
-                "</p>"
+        if status == "erro_preparar_dir":
+            # Se falhar (ex: pasta aberta no Explorer, arquivo em uso), alerta e aborta
+            msg_erro = QMessageBox(self)
+            msg_erro.setWindowTitle("Erro na Atualização")
+            msg_erro.setIcon(QMessageBox.Icon.Critical)
+            msg_erro.setText(
+                "<span style='font-size: 11pt;'><b>Falha ao preparar o diretório de destino.</b></span>")
+            msg_erro.setInformativeText(
+                f"<p style='line-height: 1.4;'>"
+                f"Não foi possível limpar a pasta de atualização anterior:<br><i>{pasta_extracao}</i><br><br>"
+                "<b>Motivo Provável:</b> A pasta está aberta no Windows Explorer ou o novo extrator já está em execução em segundo plano.<br><br>"
+                "<b>Solução:</b> Feche todas as janelas do Windows Explorer, certifique-se de que a nova versão não está rodando e clique em Atualizar novamente.<br><br>"
+                f"<span style='font-size: 9pt; color: #888888;'>Detalhe Técnico: {erro}</span>"
+                f"</p>"
             )
-            msg_conclusao.setIcon(QMessageBox.Icon.Information)
 
-            # Estilos CSS para forçar a largura mínima da janela (min-width) e formatar o botão
             is_dark = hasattr(self, "chk_modo_escuro") and self.chk_modo_escuro.isChecked()
             if is_dark:
-                msg_conclusao.setStyleSheet(
-                    "QMessageBox { background-color: #2b2b2b; color: #f0f0f0; min-width: 550px; } "
-                    "QLabel { color: #f0f0f0; } "
-                    "QPushButton { background-color: #3c3f41; color: #f0f0f0; padding: 6px 25px; font-weight: bold; font-size: 11pt; border: 1px solid #555555; border-radius: 4px; }"
-                )
-            else:
-                msg_conclusao.setStyleSheet(
-                    "QMessageBox { min-width: 550px; } "
-                    "QLabel { color: #111111; } "
-                    "QPushButton { background-color: #f0f0f0; color: #111111; padding: 6px 25px; font-weight: bold; font-size: 11pt; border: 1px solid #cccccc; border-radius: 4px; }"
-                )
+                msg_erro.setStyleSheet(
+                    "QMessageBox { background-color: #2b2b2b; color: #f0f0f0; } QLabel { color: #f0f0f0; } QPushButton { background-color: #3c3f41; color: #f0f0f0; padding: 6px 15px; }")
 
-            msg_conclusao.exec()  # 🛑 Pausa a execução aqui até o usuário clicar em "OK"
-            # -----------------------------------------------------------------
+            msg_erro.exec()
+            self.texto_saida.append(
+                "\n❌ Atualização abortada: Diretório de destino bloqueado pelo Windows.")
+            self.destravar_interface()  # Destrava a tela para o usuário
+            return  # 🛑 ABORTA A FUNÇÃO AQUI
 
-            # Abre a pasta nova na cara do usuário para ele ver o arquivo
-            if os.name == 'nt':
-                os.startfile(pasta_extracao)
+        if status == "erro_extracao":
+            # Se a extração falhar (ex: falta de permissão, bloqueio de antivírus), alerta e aborta
+            msg_erro = QMessageBox(self)
+            msg_erro.setWindowTitle("Erro na Descompactação")
+            msg_erro.setIcon(QMessageBox.Icon.Critical)
+            msg_erro.setText(
+                "<span style='font-size: 11pt;'><b>Falha ao descompactar os arquivos da atualização.</b></span>")
+            msg_erro.setInformativeText(
+                f"<p style='line-height: 1.4;'>"
+                f"Ocorreu um erro ao tentar salvar a nova versão na pasta:<br><i>{pasta_extracao}</i><br><br>"
+                "<b>Motivo Provável:</b> Bloqueio de permissão de escrita pelo Windows, falta de espaço em disco ou interferência do Antivírus.<br><br>"
+                "<b>Solução:</b> Verifique as permissões da pasta onde o extrator está instalado e tente novamente.<br><br>"
+                f"<span style='font-size: 9pt; color: #888888;'>Detalhe Técnico: {erro}</span>"
+                f"</p>"
+            )
 
-            # Fecha a versão velha
-            QApplication.quit()
+            is_dark = hasattr(self, "chk_modo_escuro") and self.chk_modo_escuro.isChecked()
+            if is_dark:
+                msg_erro.setStyleSheet(
+                    "QMessageBox { background-color: #2b2b2b; color: #f0f0f0; } QLabel { color: #f0f0f0; } QPushButton { background-color: #3c3f41; color: #f0f0f0; padding: 6px 15px; }")
 
-        except Exception as e:
-            self.texto_saida.append(f"\n❌ ERRO DURANTE A ATUALIZAÇÃO: {e}")
+            msg_erro.exec()
+            self.texto_saida.append("\n❌ Atualização abortada: Falha na gravação/descompactação dos arquivos.")
+            self.destravar_interface()  # Destrava a tela para o usuário
+            return  # 🛑 ABORTA A FUNÇÃO AQUI
+
+        if status == "erro_geral":
+            self.texto_saida.append(f"\n❌ ERRO DURANTE A ATUALIZAÇÃO: {erro}")
             self.texto_saida.append("   ↳ A operação foi cancelada. O programa atual não foi afetado.")
             self.texto_saida.append("   ↳ Tente usar o botão de [BAIXAR ATUALIZAÇÃO MANUALMENTE].")
 
-            # ==========================================
-            # TRATAMENTO DE FALHAS (FAZENDO A LIMPEZA)
-            # ==========================================
-
-            # 1. Se o ZIP corrompido ficou no Temp (download pela metade), apaga ele:
-            if caminho_zip and os.path.exists(caminho_zip):
-                try:
-                    os.remove(caminho_zip)
-                except:
-                    pass
-
-            # 2. Se a pasta nova ficou pela metade (falha na extração), apaga ela:
-            if pasta_extracao and os.path.exists(pasta_extracao):
-                try:
-                    import shutil
-                    shutil.rmtree(pasta_extracao, ignore_errors=True)
-                except:
-                    pass
-
             # Devolve o controle para o perito
             self.destravar_interface()
+            return
+
+        # --- AVISO BLOQUEANTE ANTES DE FECHAR COM ORIENTAÇÃO DE ATALHOS ---
+        msg_conclusao = QMessageBox(self)
+        msg_conclusao.setWindowTitle("Atualização Concluída")
+
+        # Título levemente maior
+        msg_conclusao.setText("<span style='font-size: 13pt;'><b>O extrator foi atualizado com sucesso!</b></span>")
+
+        msg_conclusao.setInformativeText(
+            "<p style='font-size: 11pt; line-height: 1.4;'>"
+            "A nova versão foi salva em uma pasta separada ao lado da atual, preservando sua segurança.<br><br>"
+            "Ao clicar em 'OK', o Windows Explorer será aberto mostrando o diretório com o novo <b>extrator_hashes_metadados.exe</b>. "
+            "Para evitar confusão e liberar espaço no disco, recomendamos que você apague a pasta da versão antiga manualmente.<br><br>"
+            "⚠️ <b>IMPORTANTE:</b> Como o caminho do programa mudou, lembre-se de <b>refazer seus atalhos</b> na Área de Trabalho e/ou "
+            "<b>vincular novamente o ícone do extrator</b> na Barra de Tarefas do Windows se costuma utilizá-lo fixado lá.<br><br>"
+            "O extrator antigo será encerrado agora."
+            "</p>"
+        )
+        msg_conclusao.setIcon(QMessageBox.Icon.Information)
+
+        # Estilos CSS para forçar a largura mínima da janela (min-width) e formatar o botão
+        is_dark = hasattr(self, "chk_modo_escuro") and self.chk_modo_escuro.isChecked()
+        if is_dark:
+            msg_conclusao.setStyleSheet(
+                "QMessageBox { background-color: #2b2b2b; color: #f0f0f0; min-width: 550px; } "
+                "QLabel { color: #f0f0f0; } "
+                "QPushButton { background-color: #3c3f41; color: #f0f0f0; padding: 6px 25px; font-weight: bold; font-size: 11pt; border: 1px solid #555555; border-radius: 4px; }"
+            )
+        else:
+            msg_conclusao.setStyleSheet(
+                "QMessageBox { min-width: 550px; } "
+                "QLabel { color: #111111; } "
+                "QPushButton { background-color: #f0f0f0; color: #111111; padding: 6px 25px; font-weight: bold; font-size: 11pt; border: 1px solid #cccccc; border-radius: 4px; }"
+            )
+
+        msg_conclusao.exec()  # 🛑 Pausa a execução aqui até o usuário clicar em "OK"
+        # -----------------------------------------------------------------
+
+        # Abre a pasta nova na cara do usuário para ele ver o arquivo
+        if os.name == 'nt':
+            os.startfile(pasta_extracao)
+
+        # Fecha a versão velha
+        QApplication.quit()
 
     def exportar_codigo_fonte(self):
         """Permite que o usuário salve uma cópia do script para auditoria forense"""
@@ -7163,11 +6933,7 @@ class JanelaHashes(QWidget):
         if dialogo.exec() != QDialog.DialogCode.Accepted:
             return  # Usuário fechou ou clicou em Cancelar
 
-        import html
         dados_kml_sujos = dialogo.obter_dados()
-
-        # Higieniza os dados digitados pelo usuário para não corromper o XML do KML
-        dados_kml = {k: html.escape(str(v)) if v is not None else None for k, v in dados_kml_sujos.items()}
 
         # 2. SEGUIMENTO NORMAL (Escolher onde salvar)
         opcoes_salvar = QFileDialog.Option.DontUseNativeDialog
@@ -7182,46 +6948,15 @@ class JanelaHashes(QWidget):
         if not caminho_salvar:
             return
 
-        caminho_salvar_seguro = obter_caminho_curto_dos(caminho_salvar)
-
-        # Formatação segura para o My Maps (Bullet points em linha única para não grudar)
-        nome_doc = f"Pontos - {dados_kml['caso']} ({dados_kml['laudo']})"
-        desc_doc = f"Laudo: {dados_kml['laudo']} • Operação: {dados_kml['caso']} • Usuário: {dados_kml['perito']} • Descrição: {dados_kml['descricao']}"
-
-        # Usa o texto do usuário se houver, senão aplica o genérico
-        desc_usuario = dados_kml['descricao']
-        desc_placemark = desc_usuario if desc_usuario != "Sem descrição adicional." else "Ponto de interesse extraído dos metadados."
-
-        # Cabeçalho padrão obrigatório do KML (Minificado)
-        kml_content = [
-            '<?xml version="1.0" encoding="UTF-8"?>',
-            '<kml xmlns="http://www.opengis.net/kml/2.2" xmlns:gx="http://www.google.com/kml/ext/2.2" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://www.opengis.net/kml/2.2 https://developers.google.com/kml/schema/kml22gx.xsd">',
-            f'<Document><name>{nome_doc}</name><description>{desc_doc}</description>'
-        ]
-
-        # Cria um alfinete (Placemark) para cada arquivo, usando ExtendedData para criar uma tabela nativa
-        for caminho_completo, lat, lon in self.coordenadas_gps_encontradas:
-            nome_arquivo = os.path.basename(caminho_completo)
-            lat_float = float(lat)
-            lon_float = float(lon)
-
-            # Injeta a variável {desc_placemark} dinamicamente na tag <description>
-            kml_content.append(
-                f'<Placemark><name>{nome_arquivo}</name><description>{desc_placemark}</description><ExtendedData><Data name="Caminho Original"><value>{caminho_completo}</value></Data></ExtendedData><Point><coordinates>{lon_float:.6f},{lat_float:.6f}</coordinates></Point></Placemark>')
-
-        kml_content.append('</Document></kml>')
-
         try:
-            with open(caminho_salvar_seguro, 'w', encoding='utf-8') as f:
-                # Junta tudo sem quebras de linha
-                f.write("".join(kml_content))
+            salvar_kml_pontos(caminho_salvar, self.coordenadas_gps_encontradas, dados_kml_sujos)
             QMessageBox.information(self, "Sucesso", "Arquivo KML de pontos gerado com sucesso!")
         except Exception as e:
             QMessageBox.critical(self, "Erro", f"Ocorreu um erro ao salvar o KML:\n{e}")
 
     def exportar_kml_poligono(self):
         # Extrai apenas as coordenadas únicas logo de cara
-        pontos = list(set((float(lat), float(lon)) for _, lat, lon in self.coordenadas_gps_encontradas))
+        pontos = extrair_pontos_unicos(self.coordenadas_gps_encontradas)
 
         if len(pontos) < 3:
             QMessageBox.warning(self, "Aviso", "São necessários pelo menos 3 pontos distintos para formar um polígono.")
@@ -7247,62 +6982,8 @@ class JanelaHashes(QWidget):
         if not caminho_salvar:
             return
 
-        caminho_salvar_seguro = obter_caminho_curto_dos(caminho_salvar)
-
-        # =========================================================
-        # INTELIGÊNCIA ESPACIAL: ORDENAÇÃO ANGULAR PARA PERÍMETRO
-        # =========================================================
-        # A lista 'pontos' já foi criada e filtrada no início da função
-
-        centro_lat = sum(p[0] for p in pontos) / len(pontos)
-        centro_lon = sum(p[1] for p in pontos) / len(pontos)
-
-        def calcular_angulo(ponto):
-            import math
-            return math.atan2(ponto[0] - centro_lat, ponto[1] - centro_lon)
-
-        pontos_ordenados = sorted(pontos, key=calcular_angulo)
-        # =========================================================
-
-        # Formatação segura para a pasta Document
-        nome_doc = f"Polígono - {dados_kml['caso']} ({dados_kml['laudo']})"
-        desc_doc = f"Laudo: {dados_kml['laudo']} • Operação: {dados_kml['caso']} • Usuário: {dados_kml['perito']} • Descrição: {dados_kml['descricao']}"
-
-        # Usa o texto do usuário se houver, senão aplica o genérico
-        desc_usuario = dados_kml['descricao']
-        desc_placemark = desc_usuario if desc_usuario != "Sem descrição adicional." else "Perímetro geográfico da área periciada."
-
-        # Estrutura base do KML com ExtendedData gerando uma TABELA NATIVA
-        kml_content = [
-            '<?xml version="1.0" encoding="UTF-8"?>',
-            '<kml xmlns="http://www.opengis.net/kml/2.2" xmlns:gx="http://www.google.com/kml/ext/2.2" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://www.opengis.net/kml/2.2 https://developers.google.com/kml/schema/kml22gx.xsd">',
-            f'<Document><name>{nome_doc}</name><description>{desc_doc}</description>',
-            f'<Placemark><name>Área Mapeada</name><description>{desc_placemark}</description>',
-            '<ExtendedData>',
-            f'<Data name="Laudo"><value>{dados_kml["laudo"]}</value></Data>',
-            f'<Data name="Operação"><value>{dados_kml["caso"]}</value></Data>',
-            f'<Data name="Usuário"><value>{dados_kml["perito"]}</value></Data>',
-            '</ExtendedData>',
-            '<Polygon><outerBoundaryIs><LinearRing><coordinates>'
-        ]
-
-        lista_coordenadas_kml = []
-        for lat, lon in pontos_ordenados:
-            lista_coordenadas_kml.append(f"{lon:.6f},{lat:.6f}")
-
-        primeiro_ponto = lista_coordenadas_kml[0]
-        lista_coordenadas_kml.append(primeiro_ponto)
-
-        # O espaço simples entre as coordenadas é exigido pelo padrão KML
-        linha_coordenadas = " ".join(lista_coordenadas_kml)
-        kml_content.append(linha_coordenadas)
-
-        kml_content.append('</coordinates></LinearRing></outerBoundaryIs></Polygon></Placemark></Document></kml>')
-
         try:
-            with open(caminho_salvar_seguro, 'w', encoding='utf-8') as f:
-                # Junta tudo sem quebras de linha
-                f.write("".join(kml_content))
+            salvar_kml_poligono(caminho_salvar, pontos, dados_kml)
             QMessageBox.information(self, "Sucesso", "Arquivo KML de polígono gerado com perímetro organizado!")
         except Exception as e:
             QMessageBox.critical(self, "Erro", f"Ocorreu um erro ao salvar o KML:\n{e}")
