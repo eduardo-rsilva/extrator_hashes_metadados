@@ -2518,7 +2518,8 @@ class JanelaHashes(UiClassicaMixin, UiModernaMixin, QWidget):
                 # --- GRAVAÇÃO DO ARQUIVO DE AUDITORIA FÍSICO (.TXT) ---
                 if hasattr(self, '_caminho_audit_log') and self._caminho_audit_log:
                     try:
-                        with open(self._caminho_audit_log, "w", encoding="utf-8") as f_log:
+                        caminho_audit_seguro = obter_caminho_curto_dos(self._caminho_audit_log)
+                        with open(caminho_audit_seguro, "w", encoding="utf-8") as f_log:
                             f_log.write("=" * 55 + "\n")
                             f_log.write(f"LOG DE AUDITORIA FORENSE - {NOME_APP} - versão {VERSAO_APP}\n")
                             f_log.write("=" * 55 + "\n\n")
@@ -2777,7 +2778,8 @@ class JanelaHashes(UiClassicaMixin, UiModernaMixin, QWidget):
                 # Escreve o arquivo de auditoria físico (.txt)
                 if hasattr(self, '_caminho_audit_log') and self._caminho_audit_log:
                     try:
-                        with open(self._caminho_audit_log, "w", encoding="utf-8") as f_log:
+                        caminho_audit_seguro = obter_caminho_curto_dos(self._caminho_audit_log)
+                        with open(caminho_audit_seguro, "w", encoding="utf-8") as f_log:
                             f_log.write("=" * 55 + "\n")
                             f_log.write(f"LOG DE AUDITORIA FORENSE - {NOME_APP} - versão {VERSAO_APP}\n")
                             f_log.write("=" * 55 + "\n\n")
@@ -3877,7 +3879,7 @@ class JanelaHashes(UiClassicaMixin, UiModernaMixin, QWidget):
         self.total_bytes_processar = 0
         for arq in lista_arquivos:
             try:
-                self.total_bytes_processar += os.lstat(arq).st_size
+                self.total_bytes_processar += os.lstat(obter_caminho_curto_dos(arq)).st_size
             except OSError:
                 pass
 

@@ -53,7 +53,7 @@ def extrair_dados_nfe(caminho_arquivo, mime_real=None):
 
         elif extensao_operacional == 'xlsx':
             try:
-                with zipfile.ZipFile(caminho_arquivo) as z:
+                with zipfile.ZipFile(caminho_seguro) as z:
                     if 'xl/sharedStrings.xml' in z.namelist():
                         xml_content = z.read('xl/sharedStrings.xml')
                         tree = ET.fromstring(xml_content)
@@ -72,7 +72,7 @@ def extrair_dados_nfe(caminho_arquivo, mime_real=None):
                 except UnicodeDecodeError:
                     continue
             if not texto_bruto:
-                with open(caminho_arquivo, 'r', encoding='utf-8', errors='replace') as f:
+                with open(caminho_seguro, 'r', encoding='utf-8', errors='replace') as f:
                     texto_bruto = f.read()
 
         # ==========================================
