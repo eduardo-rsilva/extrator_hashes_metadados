@@ -17,6 +17,7 @@ from PySide6.QtCore import QThread, Signal
 from ..aquisicao.win32_raw import DRIVE_CDROM, get_drive_type
 from ..caminhos import obter_caminho_curto_dos, obter_caminho_longo
 from ..forense.bibliotecas import obter_motor_magic
+from ..forense.hashing import detectar_arquivo_vazio
 from ..forense.metadados import obter_metadados_avancados
 from ..forense.sistema_windows import obter_info_hardware_por_letra, obter_info_volume
 from ..validacao.custodia import ValidadorCustodia
@@ -263,10 +264,7 @@ class WorkerExtracao(QThread):
                 else:
                     resultados_hash[algo] = objetos_hash[algo].hexdigest().upper()
 
-            hashes_arquivo_vazio = {"CRC32": "00000000", "MD5": "D41D8CD98F00B204E9800998ECF8427E",
-                                    "SHA-256": "E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855"}
-            arquivo_vazio_detectado = any(
-                alg in resultados_hash and resultados_hash[alg] == h for alg, h in hashes_arquivo_vazio.items())
+            arquivo_vazio_detectado = detectar_arquivo_vazio(tamanho_bytes, resultados_hash)
 
             return {'sucesso': True, 'hashes': resultados_hash, 'bytes': tamanho_bytes, 'mb': tamanho_mb,
                     'data': data_modificacao, 'entropia': resultado_entropia, 'arquivo_vazio': arquivo_vazio_detectado,
