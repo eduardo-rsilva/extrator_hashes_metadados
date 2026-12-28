@@ -1,0 +1,145 @@
+# -*- coding: utf-8 -*-
+"""Testes unitários e de integração PowerShell para escaping/montagem do ewf_engine."""
+
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+import tests  # noqa: F401 - garante src/ em sys.path
+from extrator.aquisicao.ewf_engine import (
+    _formatar_arg_nativo_ps,
+    _formatar_literal_ps,
+    _higienizar_metadado_ewf,
+    _montar_comando_ps_ewfverify,
+    _montar_script_ps1_ewfacquire,
+)
+
+
+class TestEwfEnginePowerShellEscaping(unittest.TestCase):
+    def test_formatar_literal_ps_usa_aspas_simples_e_duplica_apostrofo(self):
+        self.assertEqual(
+            _formatar_literal_ps(r"C:\Evidência$1\O'Connor\img.e01"),
+            r"'C:\Evidência$1\O''Connor\img.e01'",
+        )
+
+    def test_higienizar_metadado_trunca_normaliza_acentos_e_achata_quebras_de_linha(self):
+        self.assertEqual(
+            _higienizar_metadado_ewf("Operação Fênix — Não informado\r\nLinha 2\nLinha 3", 100),
+            "Operacao Fenix - Nao informado - Linha 2 - Linha 3",
+        )
+        self.assertEqual(_higienizar_metadado_ewf("Dr. João d'Ávila", 100), "Dr. Joao d'Avila")
+        self.assertEqual(_higienizar_metadado_ewf("abcdef", 4), "abcd")
+        self.assertEqual(_higienizar_metadado_ewf("", 255), "")
+
+    def test_montar_comando_ewfverify_usa_aspas_simples_contra_expansao_dolar(self):
+        cmd = _montar_comando_ps_ewfverify(
+            r"C:\Tools$1\ewfverify.exe",
+            r"D:\Caso$2\O'Connor\imagem.e01",
+            r"D:\Caso$2\O'Connor\imagem.e01.verify_temp.txt",
+        )
+        self.assertNotIn('"', cmd)
+        self.assertIn(r"& 'C:\Tools$1\ewfverify.exe'", cmd)
+        self.assertIn(r"'D:\Caso$2\O''Connor\imagem.e01'", cmd)
+        self.assertIn(r"-FilePath 'D:\Caso$2\O''Connor\imagem.e01.verify_temp.txt'", cmd)
+
+    def test_montar_script_ps1_ewfacquire_gera_array_com_aspas_simples(self):
+        ps1 = _montar_script_ps1_ewfacquire(
+            caminho_ewf=r"C:\ewf\ewfacquire.exe",
+            caminho_destino=r"D:\Evidência$1\imagem",
+            caminho_log_ewf=r"D:\Evidência$1\imagem.ewf.log",
+            caminho_log_temp=r"D:\Evidência$1\imagem.ewf_console.txt",
+            device_path=r"\\.\PhysicalDrive1",
+            metadados={
+                "caso": 'Operação "X" R$ 500',
+                "descricao": "O'Connor `teste`\nLinha 2",
+                "laudo": "Laudo 123/2026",
+                "perito": "Perito ; echo HACK | dir",
+                "split": "4G",
+            },
+        )
+        self.assertIn("$ewfArgs = @(", ps1)
+        self.assertIn("& 'C:\\ewf\\ewfacquire.exe' @ewfArgs 2>&1", ps1)
+        # Caminhos mantêm acentuação intacta, enquanto metadados E01 são normalizados para ASCII
+        self.assertIn(r"'D:\Evidência$1\imagem'", ps1)
+        self.assertIn("O''Connor `teste` - Linha 2", ps1)
+        self.assertIn('Operacao \\"X\\" R$ 500', ps1)
+        self.assertIn("exit $LASTEXITCODE", ps1)
+
+    @unittest.skipUnless(os.name == "nt", "Teste real de Windows PowerShell 5.1 apenas no Windows")
+    def test_powershell_51_entrega_argumentos_especiais_intactos_para_executavel_nativo(self):
+        caso_orig = 'Operação "Fênix" R$ 1.500 $(whoami)'
+        desc_orig = "Perícia O'Connor `crase` ; echo INJECT | dir \\"
+        laudo_orig = "Laudo 42/2026"
+        perito_orig = "Dr. João d'Ávila"
+
+        with tempfile.TemporaryDirectory() as tmp:
+            pasta = Path(tmp) / "Pasta $Especial O'Connor"
+            pasta.mkdir(parents=True, exist_ok=True)
+
+            # Script Python que atua como um "ewfacquire.exe" falso, salvando sys.argv em JSON
+            receptor_py = pasta / "receptor.py"
+            argv_json = pasta / "argv_recebido.json"
+            receptor_py.write_text(
+                "import json, sys\n"
+                f"with open({str(argv_json)!r}, 'w', encoding='utf-8') as f:\n"
+                "    json.dump(sys.argv[1:], f, ensure_ascii=False)\n"
+                "print('ewfacquire: SUCCESS')\n",
+                encoding="utf-8",
+            )
+
+            destino = str(pasta / "imagem_teste")
+            log_ewf = f"{destino}.ewf.log"
+            log_console = f"{destino}.ewf_console.txt"
+
+            # Monta o .ps1 exatamente com a função de produção e injeta apenas o script receptor
+            ps1_prod = _montar_script_ps1_ewfacquire(
+                caminho_ewf=sys.executable,
+                caminho_destino=destino,
+                caminho_log_ewf=log_ewf,
+                caminho_log_temp=log_console,
+                device_path=r"\\.\PhysicalDrive9",
+                metadados={
+                    "caso": caso_orig,
+                    "descricao": desc_orig,
+                    "laudo": laudo_orig,
+                    "perito": perito_orig,
+                    "split": "4G",
+                },
+            )
+            # Prepend do script Python receptor no @ewfArgs para o python.exe executá-lo
+            ps1_exec = ps1_prod.replace(
+                "$ewfArgs = @(",
+                f"$ewfArgs = @({_formatar_arg_nativo_ps(str(receptor_py))}, ",
+                1,
+            )
+
+            script_ps1 = pasta / "teste_runner.ps1"
+            script_ps1.write_text(ps1_exec, encoding="utf-8-sig")
+
+            res = subprocess.run(
+                ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script_ps1)],
+                capture_output=True,
+                text=True,
+                timeout=20,
+                creationflags=0x08000000,
+            )
+            self.assertEqual(res.returncode, 0, f"STDERR: {res.stderr}\nSTDOUT: {res.stdout}")
+            self.assertTrue(argv_json.is_file(), "Script receptor não foi executado pelo PowerShell")
+
+            recebidos = json.loads(argv_json.read_text(encoding="utf-8"))
+            self.assertEqual(recebidos[recebidos.index("-t") + 1], destino)
+            self.assertEqual(recebidos[recebidos.index("-l") + 1], log_ewf)
+            self.assertEqual(recebidos[recebidos.index("-S") + 1], "4G")
+            self.assertEqual(recebidos[recebidos.index("-C") + 1], 'Operacao "Fenix" R$ 1.500 $(whoami)')
+            self.assertEqual(recebidos[recebidos.index("-D") + 1], "Pericia O'Connor `crase` ; echo INJECT | dir \\")
+            self.assertEqual(recebidos[recebidos.index("-E") + 1], laudo_orig)
+            self.assertEqual(recebidos[recebidos.index("-e") + 1], "Dr. Joao d'Avila")
+            self.assertEqual(recebidos[-1], r"\\.\PhysicalDrive9")
+
+
+if __name__ == "__main__":
+    unittest.main()

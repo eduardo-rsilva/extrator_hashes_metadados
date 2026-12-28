@@ -4,6 +4,7 @@ import re
 import shutil
 import subprocess
 import time
+import unicodedata
 
 from ..caminhos import (
     obter_caminho_curto_dos,
@@ -11,6 +12,101 @@ from ..caminhos import (
     obter_caminho_ewfverify,
 )
 from .win32_raw import CloseHandle, device_get_length_bytes, open_device_readonly
+
+
+def _formatar_literal_ps(texto: str) -> str:
+    """Envolve texto em literal PowerShell de aspas simples (sem expansão de $, ` ou aspas duplas)."""
+    return "'" + str(texto).replace("'", "''") + "'"
+
+
+def _higienizar_metadado_ewf(texto: str, max_len: int) -> str:
+    """Normaliza acentos para ASCII, achata quebras de linha e trunca metadados CLI do ewfacquire."""
+    if not texto:
+        return ""
+    texto = str(texto)
+    # O ewfacquire/header E01 clássico descarta caracteres fora da tabela ASCII (ex.: "Operação" -> "Operao").
+    # Normaliza via NFKD para preservar as letras-base ("Operacao", "Nao informado") apenas nos metadados E01.
+    texto = texto.replace("—", "-").replace("–", "-")
+    texto = unicodedata.normalize("NFKD", texto).encode("ascii", "ignore").decode("ascii")
+    texto = texto.replace("\r\n", " - ").replace("\n", " - ").replace("\r", "")
+    return texto[:max_len]
+
+
+def _formatar_arg_nativo_ps(valor: str) -> str:
+    """Formata um argumento para executável nativo em PowerShell 5.1 usando literal de aspas simples.
+
+    Evita expansão de `$`/crase e injeção de comandos no PowerShell, além de aplicar o escape
+    esperado pelo parser MSVC/CRT para aspas duplas internas e barras invertidas finais.
+    """
+    s = str(valor)
+    s = re.sub(r'(\\*)"', r'\1\1\\"', s)
+    if any(ch in s for ch in (" ", "\t")):
+        s = re.sub(r'(\\+)$', r'\1\1', s)
+    return _formatar_literal_ps(s)
+
+
+def _montar_comando_ps_ewfverify(
+    caminho_ewfverify: str,
+    caminho_imagem: str,
+    caminho_log_temp: str,
+) -> str:
+    """Monta o comando PowerShell seguro (aspas simples) para executar o ewfverify com Tee-Object."""
+    return (
+        f"& {_formatar_literal_ps(caminho_ewfverify)} "
+        f"-d md5,sha256 {_formatar_arg_nativo_ps(caminho_imagem)} "
+        f"| Tee-Object -FilePath {_formatar_literal_ps(caminho_log_temp)}"
+    )
+
+
+def _montar_script_ps1_ewfacquire(
+    caminho_ewf: str,
+    caminho_destino: str,
+    caminho_log_ewf: str,
+    caminho_log_temp: str,
+    device_path: str,
+    metadados: dict | None,
+) -> str:
+    """Monta o conteúdo do script .ps1 usando array de argumentos em literais de aspas simples."""
+    meta = metadados or {}
+    args = [
+        "-u",
+        "-c", "fast",
+        "-t", caminho_destino,
+        "-l", caminho_log_ewf,  # Ativa a gravação do log físico
+        "-d", "sha256",  # -d (Digest) adiciona o SHA-256 ao lado do MD5 padrão
+        "-w",  # Preenche setores com erro de leitura com zeros (Zero-fill/wipe)
+    ]
+
+    tamanho_split = str(meta.get("split") or "").strip()
+    if tamanho_split:
+        args.extend(["-S", tamanho_split])
+
+    # Limites seguros: 1500 para descrição e 255 para campos curtos.
+    caso = _higienizar_metadado_ewf(str(meta.get("caso") or "").strip(), 255)
+    if caso:
+        args.extend(["-C", caso])
+
+    descricao = _higienizar_metadado_ewf(str(meta.get("descricao") or "").strip(), 1500)
+    if descricao:
+        args.extend(["-D", descricao])
+
+    laudo = _higienizar_metadado_ewf(str(meta.get("laudo") or "").strip(), 255)
+    if laudo:
+        args.extend(["-E", laudo])
+
+    perito = _higienizar_metadado_ewf(str(meta.get("perito") or "").strip(), 255)
+    if perito:
+        args.extend(["-e", perito])
+
+    args.append(device_path)
+
+    args_ps = ", ".join(_formatar_arg_nativo_ps(arg) for arg in args)
+    return (
+        f"$ewfArgs = @({args_ps})\n"
+        f"& {_formatar_literal_ps(caminho_ewf)} @ewfArgs 2>&1 "
+        f"| Tee-Object -FilePath {_formatar_literal_ps(caminho_log_temp)}\n"
+        "exit $LASTEXITCODE\n"
+    )
 
 
 def verificar_integridade_automatica(caminho_imagem_e01, hash_sha256_log, on_tick=None):
@@ -27,7 +123,7 @@ def verificar_integridade_automatica(caminho_imagem_e01, hash_sha256_log, on_tic
     caminho_log_temp = caminho_limpo + ".verify_temp.txt"
 
     # O Tee-Object joga a saída na tela do PowerShell e salva no arquivo simultaneamente
-    comando_ps = f'& "{caminho_ewfverify}" -d md5,sha256 "{caminho_limpo}" | Tee-Object -FilePath "{caminho_log_temp}"'
+    comando_ps = _montar_comando_ps_ewfverify(caminho_ewfverify, caminho_limpo, caminho_log_temp)
     comando = ["powershell", "-NoProfile", "-Command", comando_ps]
 
     try:
@@ -137,76 +233,21 @@ def executar_aquisicao_e01_ewf(
     # Criamos o caminho do log baseado no caminho de destino
     caminho_log_ewf = f"{caminho_destino}.ewf.log"
 
-    def higienizar_ewf(texto, max_len):
-        """Limpa o texto para não quebrar a sintaxe da linha de comando do Windows e do ewfacquire."""
-        if not texto: return ""
-
-        # 1. Trunca o tamanho de acordo com o limite seguro passado para cada campo
-        texto = texto[:max_len]
-
-        # 2. Remove quebras de linha reais (o ewfacquire via CLI não lida bem com multiline)
-        # Substituímos por um traço para manter legibilidade
-        texto = texto.replace('\n', ' - ').replace('\r', '')
-
-        # 3. Escapa aspas duplas (para não quebrar o envelopamento do argumento)
-        texto = texto.replace('"', '\\"')
-
-        # 4. Escapa aspas simples para o PowerShell
-        texto = texto.replace("'", "''")
-
-        # 5. Previne que uma barra invertida no final engula a aspa de fechamento do Windows
-        if texto.endswith('\\'):
-            texto += '\\'
-
-        return texto
-
-    def escapar_ps(texto):
-        """Escapa aspas simples para inserção segura de caminhos de arquivo no PowerShell."""
-        return texto.replace("'", "''")
-
-    args = [
-        "-u",
-        "-c", "fast",
-        "-t", f'"{caminho_destino}"',
-        "-l", f'"{caminho_log_ewf}"',  # Ativa a gravação do log físico
-        "-d", "sha256",  # -d (Digest) adiciona o SHA-256 ao lado do MD5 padrão
-        "-w" # Preenche setores com erro de leitura com zeros (Zero-fill/wipe)
-    ]
-
-    # Define o tamanho máximo de cada fragmento (.e01, .e02) ---
-    tamanho_split = metadados.get("split", "")
-    if tamanho_split:
-        args.extend(["-S", tamanho_split])
-    # -------------------------------------------------------------------
-
-    # Distribuímos limites seguros: 1500 para descrição (que é mais longa) e 255 para campos curtos.
-    # Total máximo no pior cenário: ~2265 caracteres, muito seguro para o limite de 8191 do Windows.
-    caso = higienizar_ewf(metadados.get("caso", "").strip(), 255)
-    if caso: args.extend(["-C", f'"{caso}"'])
-
-    descricao = higienizar_ewf(metadados.get("descricao", "").strip(), 1500)
-    if descricao: args.extend(["-D", f'"{descricao}"'])
-
-    laudo = higienizar_ewf(metadados.get("laudo", "").strip(), 255)
-    if laudo: args.extend(["-E", f'"{laudo}"'])
-
-    perito = higienizar_ewf(metadados.get("perito", "").strip(), 255)
-    if perito: args.extend(["-e", f'"{perito}"'])
-
-    args.append(device_path)
-
-    args_str = " ".join(args)
-    caminho_ewf_ps = escapar_ps(str(caminho_ewf_norm))
-
     # ---> MELHORIA AV-FRIENDLY: CAPTURA DO TERMINAL (TEXTO PURO) <---
     caminho_log_temp = f"{caminho_destino}.ewf_console.txt"
-    caminho_log_temp_ps = escapar_ps(caminho_log_temp)
 
-    # Cria um script .ps1 temporário em texto claro.
-    # Isso permite que os Antivírus escaneiem a string exata, não acionando gatilhos heurísticos de ofuscação.
+    # Cria um script .ps1 temporário em texto claro com literais em aspas simples.
+    # Isso evita heurísticas de ofuscação em Antivírus e impede expansão de $/crase pelo PowerShell.
     caminho_script_ps1 = f"{caminho_destino}.ewf_runner.ps1"
 
-    conteudo_ps1 = f"& '{caminho_ewf_ps}' {args_str} 2>&1 | Tee-Object -FilePath '{caminho_log_temp_ps}'; exit $LASTEXITCODE"
+    conteudo_ps1 = _montar_script_ps1_ewfacquire(
+        caminho_ewf=str(caminho_ewf_norm),
+        caminho_destino=caminho_destino,
+        caminho_log_ewf=caminho_log_ewf,
+        caminho_log_temp=caminho_log_temp,
+        device_path=device_path,
+        metadados=metadados,
+    )
 
     try:
         # utf-8-sig' força a gravação do BOM.
@@ -216,7 +257,7 @@ def executar_aquisicao_e01_ewf(
     except Exception as e:
         raise RuntimeError(f"Falha ao criar script temporário de extração: {e}")
 
-    caminho_script_ps1_ps = escapar_ps(caminho_script_ps1)
+    caminho_script_ps1_ps = _formatar_literal_ps(caminho_script_ps1)
 
     # Passa os argumentos como um Array ( @() ).
     # O próprio PowerShell se encarrega de colocar as aspas certas caso a pasta tenha espaços.
@@ -225,7 +266,7 @@ def executar_aquisicao_e01_ewf(
         "-NoProfile",
         "-ExecutionPolicy", "Bypass",
         "-Command",
-        f"$scriptPath = '{caminho_script_ps1_ps}'; "
+        f"$scriptPath = {caminho_script_ps1_ps}; "
         f"$argList = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Normal', '-File', $scriptPath); "
         f"try {{ $p = Start-Process -FilePath 'powershell' -ArgumentList $argList -Verb RunAs -Wait -PassThru -ErrorAction Stop; if ($null -ne $p) {{ exit $p.ExitCode }} else {{ exit 1 }} }} catch {{ exit 1 }}"
     ]
