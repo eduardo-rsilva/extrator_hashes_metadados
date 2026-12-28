@@ -15,6 +15,7 @@ from ..forense.hashing import finalize_hashes, init_hash_objects, parse_algos_cs
 from .win32_raw import (
     CloseHandle,
     ReadFile,
+    SetFilePointerEx,
     device_get_length_bytes,
     is_device_cdrom,
     is_elevated,
@@ -57,11 +58,8 @@ def raw_hash_device(
         hash_objs = init_hash_objects(algos)
         buf = ctypes.create_string_buffer(chunk_size)
 
-        # Importa API do Windows para forçar avanço de ponteiro
-        SetFilePointerEx = ctypes.WinDLL("kernel32", use_last_error=True).SetFilePointerEx
-        SetFilePointerEx.argtypes = [wintypes.HANDLE, ctypes.c_longlong, ctypes.POINTER(ctypes.c_longlong),
-                                     wintypes.DWORD]
-        SetFilePointerEx.restype = wintypes.BOOL
+        # Mídias ópticas (CD/DVD) operam em setores de 2048 bytes; demais mídias em 512 bytes.
+        tamanho_setor = 2048 if is_device_cdrom(device_path) else 512
 
         last_progress_write = 0.0
         last_cancel_check = 0.0  # <--- variável para controle de tempo
@@ -129,28 +127,38 @@ def raw_hash_device(
                 # =========================================================
                 # INÍCIO DA GRANULARIDADE DE ERRO (FALLBACK DE LEITURA)
                 # =========================================================
-                # O chunk grande falhou. Vamos tentar ler de 512 em 512 bytes
-                # para salvar os dados bons ao redor do bad block.
-                TAMANHO_SETOR = 512
-                quantidade_setores = to_read // TAMANHO_SETOR
+                # O chunk grande falhou. Lemos setor a setor (2048 B em CD/DVD ou 512 B nas demais mídias)
+                # preservando eventual resto final (< tamanho_setor) e respeitando o cancelamento.
+                buf_setor = ctypes.create_string_buffer(tamanho_setor)
+                offset_no_chunk = 0
 
-                buf_setor = ctypes.create_string_buffer(TAMANHO_SETOR)
+                while offset_no_chunk < to_read:
+                    now_setor = time.time()
+                    if cancel_flag_path and (now_setor - last_cancel_check) >= 0.5:
+                        last_cancel_check = now_setor
+                        if os.path.exists(cancel_flag_path):
+                            return {
+                                "bytes_total": total,
+                                "bytes_read": bytes_read_total + offset_no_chunk,
+                                "hashes": {},
+                                "cancelado": True
+                            }
 
-                for i in range(quantidade_setores):
-                    offset_atual_setor = bytes_read_total + (i * TAMANHO_SETOR)
+                    setor_len = min(tamanho_setor, to_read - offset_no_chunk)
+                    offset_atual_setor = bytes_read_total + offset_no_chunk
                     br_setor = wintypes.DWORD(0)
 
                     # Força o ponteiro para o setor atual
                     SetFilePointerEx(h, ctypes.c_longlong(offset_atual_setor), None, 0)
 
-                    # --- SIMULAÇÃO NÍVEL MICROSCÓPICO (SETOR DE 512 BYTES) ---
+                    # --- SIMULAÇÃO NÍVEL MICROSCÓPICO (POR SETOR) ---
                     simular_erro_setor = False
 
                     if MODO_SIMULACAO_BAD_BLOCKS:
                         # Usa a mesma lista de offsets criada acima
                         for offset_sim in OFFSETS_SIMULADOS:
                             # Se o setor atual for exatamente o setor onde o erro foi plantado
-                            if offset_sim <= offset_atual_setor < (offset_sim + TAMANHO_SETOR):
+                            if offset_sim <= offset_atual_setor < (offset_sim + setor_len):
                                 simular_erro_setor = True
                                 break
 
@@ -158,16 +166,16 @@ def raw_hash_device(
                         ok_setor = False  # Mente que a leitura do setor falhou
                     else:
                         # Leitura real para setores saudáveis
-                        ok_setor = ReadFile(h, buf_setor, TAMANHO_SETOR, ctypes.byref(br_setor), None)
+                        ok_setor = ReadFile(h, buf_setor, setor_len, ctypes.byref(br_setor), None)
                     # =========================================================
 
-                    if ok_setor and br_setor.value == TAMANHO_SETOR:
+                    if ok_setor and br_setor.value == setor_len:
                         # Sucesso! O setor está saudável.
-                        data_setor = buf_setor.raw[:TAMANHO_SETOR]
+                        data_setor = buf_setor.raw[:setor_len]
                     else:
                         # O dano físico está exatamente neste setor (Real ou Simulado).
-                        data_setor = b'\x00' * TAMANHO_SETOR
-                        bytes_zerados_total += TAMANHO_SETOR
+                        data_setor = b'\x00' * setor_len
+                        bytes_zerados_total += setor_len
                         erros_io_registrados.append(f"Bad block isolado no offset {offset_atual_setor}: {msg_base}")
 
                     # Grava na imagem forense (se houver)
@@ -181,9 +189,33 @@ def raw_hash_device(
                         else:
                             obj.update(data_setor)
 
+                    offset_no_chunk += setor_len
+
                 # Após processar o chunk problemático setor por setor,
-                # avança o contador principal e pula para a próxima iteração do loop geral
-                bytes_read_total += to_read
+                # avança o contador principal e reposiciona explicitamente o ponteiro do dispositivo
+                # (caso o último setor do chunk tenha falhado e não tenha avançado o cursor do kernel).
+                bytes_read_total += offset_no_chunk
+                if bytes_read_total < total:
+                    SetFilePointerEx(h, ctypes.c_longlong(bytes_read_total), None, 0)
+
+                now = time.time()
+                if progress_json_path and (now - last_progress_write) >= INTERVALO_ATUALIZACAO_BARRA_PREVISAO_PROGRESSO_TOTAL:
+                    pct = int((bytes_read_total / total) * 100) if total else 0
+                    tmp = {
+                        "device": device_path,
+                        "bytes_total": total,
+                        "bytes_read": bytes_read_total,
+                        "percent": pct,
+                        "ts": now,
+                    }
+                    try:
+                        os.makedirs(os.path.dirname(progress_json_path), exist_ok=True)
+                        with open(progress_json_path, "w", encoding="utf-8") as f:
+                            json.dump(tmp, f, ensure_ascii=False)
+                    except Exception:
+                        pass
+                    last_progress_write = now
+
                 continue
                 # =========================================================
                 # FIM DA GRANULARIDADE DE ERRO

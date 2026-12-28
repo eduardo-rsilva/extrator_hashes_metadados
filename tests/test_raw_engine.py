@@ -1,0 +1,219 @@
+# -*- coding: utf-8 -*-
+"""Testes unitários do motor RAW (fallback de bad blocks, setores ópticos 2048 B, resto e cancelamento)."""
+
+import ctypes
+import hashlib
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import tests  # noqa: F401 - garante src/ em sys.path
+from extrator.aquisicao.raw_engine import raw_hash_device
+
+
+class _FakeRawDevice:
+    """Simula um dispositivo Win32 RAW com controle de cursor, bad blocks e restrição de alinhamento."""
+
+    def __init__(self, dados: bytes, bad_ranges: list[tuple[int, int]], min_sector_alignment: int = 1):
+        self.dados = dados
+        self.bad_ranges = bad_ranges
+        self.min_sector_alignment = min_sector_alignment
+        self.pos = 0
+        self.read_sizes: list[int] = []
+        self.on_read = None
+
+    def set_pointer(self, _h, dist_move, _new_ptr, move_method):
+        offset = int(dist_move.value if hasattr(dist_move, "value") else dist_move)
+        if move_method == 0:
+            self.pos = offset
+        return 1
+
+    def read_file(self, _h, buf, to_read, br_ptr, _overlapped):
+        self.read_sizes.append(to_read)
+        if self.on_read is not None:
+            self.on_read(self.pos, to_read)
+
+        # Simula exigência de alinhamento de setor (ex.: 2048 B em CD/DVD)
+        if self.min_sector_alignment > 1 and (to_read % self.min_sector_alignment != 0 or self.pos % self.min_sector_alignment != 0):
+            br_ptr._obj.value = 0
+            return 0
+
+        inicio = self.pos
+        fim = min(len(self.dados), inicio + to_read)
+
+        # Falha se o intervalo lido interceptar algum bad block
+        for b_ini, b_fim in self.bad_ranges:
+            if inicio < b_fim and fim > b_ini:
+                br_ptr._obj.value = 0
+                return 0
+
+        bloco = self.dados[inicio:fim]
+        ctypes.memmove(buf, bloco, len(bloco))
+        br_ptr._obj.value = len(bloco)
+        self.pos = fim
+        return 1
+
+
+class TestRawEngineFallbackBadBlocks(unittest.TestCase):
+    def test_bad_block_ultimo_setor_do_chunk_reposiciona_ponteiro_e_preserva_demais_dados(self):
+        # 2 chunks de 4096 B; bad block exatamente no último setor do 1º chunk (3584..4095)
+        dados = bytes((i % 251) + 1 for i in range(8192))
+        bad_range = (3584, 4096)
+        dev = _FakeRawDevice(dados, bad_ranges=[bad_range])
+
+        esperado = bytearray(dados)
+        esperado[bad_range[0]:bad_range[1]] = b"\x00" * 512
+        esperado_bytes = bytes(esperado)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            img_path = Path(tmp) / "disco.dd"
+            with (
+                patch("extrator.aquisicao.raw_engine.open_device_readonly", return_value=101),
+                patch("extrator.aquisicao.raw_engine.CloseHandle") as mock_close,
+                patch("extrator.aquisicao.raw_engine.device_get_length_bytes", return_value=len(dados)),
+                patch("extrator.aquisicao.raw_engine.ReadFile", side_effect=dev.read_file),
+                patch("extrator.aquisicao.raw_engine.SetFilePointerEx", side_effect=dev.set_pointer),
+                patch("extrator.aquisicao.raw_engine.is_device_cdrom", return_value=False),
+            ):
+                res = raw_hash_device(
+                    device_path=r"\\.\PhysicalDrive9",
+                    algos=["SHA-256"],
+                    chunk_size=4096,
+                    progress_json_path=None,
+                    cancel_flag_path=None,
+                    image_out_path=str(img_path),
+                )
+
+            self.assertFalse(res["cancelado"])
+            self.assertEqual(res["bytes_read"], len(dados))
+            self.assertEqual(res["bytes_zerados"], 512)
+            self.assertEqual(len(res["erros_io"]), 1)
+            self.assertEqual(img_path.read_bytes(), esperado_bytes)
+            self.assertEqual(res["hashes"]["SHA-256"], hashlib.sha256(esperado_bytes).hexdigest().upper())
+            mock_close.assert_called_once_with(101)
+
+    def test_midia_optica_usa_setor_2048_bytes_no_fallback_de_bad_blocks(self):
+        # Mídia óptica de 8192 B exigindo leituras múltiplas de 2048 B; bad block no 2º setor óptico (2048..4095)
+        dados = bytes(((i * 7) % 251) + 1 for i in range(8192))
+        bad_range = (2048, 4096)
+        dev = _FakeRawDevice(dados, bad_ranges=[bad_range], min_sector_alignment=2048)
+
+        esperado = bytearray(dados)
+        esperado[bad_range[0]:bad_range[1]] = b"\x00" * 2048
+        esperado_bytes = bytes(esperado)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            img_path = Path(tmp) / "cdrom.dd"
+            with (
+                patch("extrator.aquisicao.raw_engine.open_device_readonly", return_value=202),
+                patch("extrator.aquisicao.raw_engine.CloseHandle") as mock_close,
+                patch("extrator.aquisicao.raw_engine.device_get_length_bytes", return_value=len(dados)),
+                patch("extrator.aquisicao.raw_engine.ReadFile", side_effect=dev.read_file),
+                patch("extrator.aquisicao.raw_engine.SetFilePointerEx", side_effect=dev.set_pointer),
+                patch("extrator.aquisicao.raw_engine.is_device_cdrom", return_value=True),
+            ):
+                res = raw_hash_device(
+                    device_path=r"\\.\CDROM0",
+                    algos=["SHA-256"],
+                    chunk_size=4096,
+                    progress_json_path=None,
+                    cancel_flag_path=None,
+                    image_out_path=str(img_path),
+                )
+
+            self.assertFalse(res["cancelado"])
+            self.assertNotIn(512, dev.read_sizes)
+            self.assertIn(2048, dev.read_sizes)
+            self.assertEqual(res["bytes_read"], len(dados))
+            self.assertEqual(res["bytes_zerados"], 2048)
+            self.assertEqual(len(res["erros_io"]), 1)
+            self.assertEqual(img_path.read_bytes(), esperado_bytes)
+            self.assertEqual(res["hashes"]["SHA-256"], hashlib.sha256(esperado_bytes).hexdigest().upper())
+            mock_close.assert_called_once_with(202)
+
+    def test_cancelamento_interrompe_imediatamente_dentro_do_loop_de_bad_blocks(self):
+        # Chunk de 4096 B (8 setores de 512 B) todo danificado; flag de cancelamento aparece após o 2º setor
+        dados = b"\xAA" * 8192
+        dev = _FakeRawDevice(dados, bad_ranges=[(0, 4096)])
+        tempo_atual = [100.0]
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cancel_flag = Path(tmp) / "CANCELAR.flag"
+            img_path = Path(tmp) / "parcial.dd"
+            leituras_setor = [0]
+
+            def ao_ler(_pos, to_read):
+                if to_read == 512:
+                    leituras_setor[0] += 1
+                    tempo_atual[0] += 1.0  # simula lentidão de setor defeituoso (> 0.5s)
+                    if leituras_setor[0] == 2:
+                        cancel_flag.write_text("CANCELAR", encoding="utf-8")
+
+            dev.on_read = ao_ler
+
+            with (
+                patch("extrator.aquisicao.raw_engine.open_device_readonly", return_value=303),
+                patch("extrator.aquisicao.raw_engine.CloseHandle") as mock_close,
+                patch("extrator.aquisicao.raw_engine.device_get_length_bytes", return_value=len(dados)),
+                patch("extrator.aquisicao.raw_engine.ReadFile", side_effect=dev.read_file),
+                patch("extrator.aquisicao.raw_engine.SetFilePointerEx", side_effect=dev.set_pointer),
+                patch("extrator.aquisicao.raw_engine.is_device_cdrom", return_value=False),
+                patch("extrator.aquisicao.raw_engine.time.time", side_effect=lambda: tempo_atual[0]),
+            ):
+                res = raw_hash_device(
+                    device_path=r"\\.\PhysicalDrive9",
+                    algos=["SHA-256"],
+                    chunk_size=4096,
+                    progress_json_path=None,
+                    cancel_flag_path=str(cancel_flag),
+                    image_out_path=str(img_path),
+                )
+
+            self.assertTrue(res["cancelado"])
+            # Interrompeu logo após o 2º setor, sem precisar percorrer os 8 setores do chunk
+            self.assertEqual(leituras_setor[0], 2)
+            self.assertEqual(res["bytes_read"], 1024)
+            mock_close.assert_called_once_with(303)
+
+    def test_resto_nao_multiplo_de_512_nao_e_truncado_no_fallback(self):
+        # Tamanho total = 1200 B (512 + 512 + 176); bad block no 2º setor (512..1023), resto de 176 B íntegro
+        dados = bytes(((i * 13) % 251) + 1 for i in range(1200))
+        bad_range = (512, 1024)
+        dev = _FakeRawDevice(dados, bad_ranges=[bad_range])
+
+        esperado = bytearray(dados)
+        esperado[bad_range[0]:bad_range[1]] = b"\x00" * 512
+        esperado_bytes = bytes(esperado)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            img_path = Path(tmp) / "resto.dd"
+            with (
+                patch("extrator.aquisicao.raw_engine.open_device_readonly", return_value=404),
+                patch("extrator.aquisicao.raw_engine.CloseHandle") as mock_close,
+                patch("extrator.aquisicao.raw_engine.device_get_length_bytes", return_value=len(dados)),
+                patch("extrator.aquisicao.raw_engine.ReadFile", side_effect=dev.read_file),
+                patch("extrator.aquisicao.raw_engine.SetFilePointerEx", side_effect=dev.set_pointer),
+                patch("extrator.aquisicao.raw_engine.is_device_cdrom", return_value=False),
+            ):
+                res = raw_hash_device(
+                    device_path=r"\\.\PhysicalDrive9",
+                    algos=["SHA-256"],
+                    chunk_size=4096,
+                    progress_json_path=None,
+                    cancel_flag_path=None,
+                    image_out_path=str(img_path),
+                )
+
+            self.assertFalse(res["cancelado"])
+            self.assertEqual(res["bytes_read"], 1200)
+            self.assertEqual(res["bytes_zerados"], 512)
+            self.assertEqual(len(res["erros_io"]), 1)
+            self.assertEqual(len(img_path.read_bytes()), 1200)
+            self.assertEqual(img_path.read_bytes(), esperado_bytes)
+            self.assertEqual(res["hashes"]["SHA-256"], hashlib.sha256(esperado_bytes).hexdigest().upper())
+            mock_close.assert_called_once_with(404)
+
+
+if __name__ == "__main__":
+    unittest.main()

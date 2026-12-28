@@ -73,6 +73,15 @@ ReadFile = kernel32_le.ReadFile
 ReadFile.argtypes = [wintypes.HANDLE, wintypes.LPVOID, wintypes.DWORD, ctypes.POINTER(wintypes.DWORD), wintypes.LPVOID]
 ReadFile.restype = wintypes.BOOL
 
+SetFilePointerEx = kernel32_le.SetFilePointerEx
+SetFilePointerEx.argtypes = [
+    wintypes.HANDLE,
+    ctypes.c_longlong,
+    ctypes.POINTER(ctypes.c_longlong),
+    wintypes.DWORD,
+]
+SetFilePointerEx.restype = wintypes.BOOL
+
 CloseHandle = kernel32_le.CloseHandle
 CloseHandle.argtypes = [wintypes.HANDLE]
 CloseHandle.restype = wintypes.BOOL
