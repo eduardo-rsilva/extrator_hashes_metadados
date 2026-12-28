@@ -253,9 +253,6 @@ def obter_metadados_avancados(caminho_arquivo, extrair_raw=False, mime_pre_calcu
     # Flag para controlar o ExifTool Universal no final da função
     exiftool_executado = False
 
-    # 1. CRIAR A FLAG DE CONTROLO DO MEDIAINFO
-    mediainfo_executado = False
-
     # --- DETECÇÃO DE ADS (Roda para todos os arquivos) ---
     streams = detectar_ads_windows(caminho_arquivo)
     if streams:
@@ -446,9 +443,6 @@ def obter_metadados_avancados(caminho_arquivo, extrair_raw=False, mime_pre_calcu
         if HAS_PYMEDIAINFO:
             try:
                 media_info = MediaInfo.parse(caminho_arquivo)
-
-                # 3. ATUALIZAR A FLAG NO BLOCO DE VÍDEO
-                mediainfo_executado = True
 
                 if extrair_raw:
                     raw_dump.append("\n=== MEDIAINFO (RAW) ===")
@@ -759,7 +753,7 @@ def obter_metadados_avancados(caminho_arquivo, extrair_raw=False, mime_pre_calcu
                                 lon_float = float(gps_lon)
                                 link_maps = f"https://www.google.com/maps/search/?api=1&query={lat_float:.6f},{lon_float:.6f}"
                                 metadados_extras.append(
-                                    f"📍 GPS (Latitude, Longitude): {lat_float: .6f}, {lon_float: .6f}")
+                                    f"📍 GPS (Latitude, Longitude): {lat_float:.6f}, {lon_float:.6f}")
                                 metadados_extras.append(f" ↳ Visualizar no Mapa: {link_maps}")
                                 exif_video_telemetria = True
                             except ValueError:
@@ -838,7 +832,7 @@ def obter_metadados_avancados(caminho_arquivo, extrair_raw=False, mime_pre_calcu
 
 
             except subprocess.TimeoutExpired:
-                nome_arq = os.path.basename(caminho_arquivo)
+                nome_arq = nome_arquivo_original
                 metadados_extras.append("⚠️ EXIFTOOL ABORTADO: Tempo limite de 20s excedido (Prevenção de travamento).")
                 metadados_extras.append("   ↳ O vídeo é muito extenso para processamento em lote.")
                 metadados_extras.append("   ↳ ORIENTAÇÃO PERICIAL: Realize a extração manualmente. Abra o CMD/PowerShell na pasta do arquivo e execute:")
@@ -1251,8 +1245,6 @@ def obter_metadados_avancados(caminho_arquivo, extrair_raw=False, mime_pre_calcu
                             f"Taxa de Amostragem (MediaInfo): {audio_track.sampling_rate} Hz")
                     if audio_track.bit_rate:
                         metadados_extras.append(f"Bitrate (MediaInfo): {audio_track.bit_rate} bps")
-
-                mediainfo_executado = True
             except Exception as e:
                 metadados_extras.append(f"⚠️ Erro no MediaInfo para áudio: {e}")
 
@@ -1302,7 +1294,7 @@ def obter_metadados_avancados(caminho_arquivo, extrair_raw=False, mime_pre_calcu
                                 extraiu_algo = True
 
                 except subprocess.TimeoutExpired:
-                    nome_arq = os.path.basename(caminho_arquivo)
+                    nome_arq = nome_arquivo_original
                     metadados_extras.append("⚠️ EXIFTOOL ABORTADO: Tempo limite de 15s excedido (Prevenção de travamento).")
                     metadados_extras.append("   ↳ O áudio possui estrutura complexa para processamento em lote.")
                     metadados_extras.append("   ↳ ORIENTAÇÃO PERICIAL: Realize a extração manualmente. Abra o CMD/PowerShell na pasta do arquivo e execute:")
@@ -1442,7 +1434,7 @@ def obter_metadados_avancados(caminho_arquivo, extrair_raw=False, mime_pre_calcu
 
 
             except subprocess.TimeoutExpired:
-                nome_arq = os.path.basename(caminho_arquivo)
+                nome_arq = nome_arquivo_original
                 metadados_extras.append("⚠️ EXIFTOOL ABORTADO: Tempo limite de 15s excedido (Prevenção de travamento).")
                 metadados_extras.append("   ↳ O arquivo compactado/documento é muito grande para processamento em lote.")
                 metadados_extras.append("   ↳ ORIENTAÇÃO PERICIAL: Realize a extração manualmente. Abra o CMD/PowerShell na pasta do arquivo e execute:")
@@ -1478,7 +1470,7 @@ def obter_metadados_avancados(caminho_arquivo, extrair_raw=False, mime_pre_calcu
                             raw_dump.append(f"{k_raw}: {v_raw}")
 
             except subprocess.TimeoutExpired:
-                nome_arq = os.path.basename(caminho_arquivo)
+                nome_arq = nome_arquivo_original
                 raw_dump.append("\n=== EXIFTOOL (FALHA) ===")
                 raw_dump.append("⚠️ TEMPO LIMITE EXCEDIDO (>15s).")
                 raw_dump.append("↳ ORIENTAÇÃO PERICIAL: O arquivo causou timeout. Para forçar a extração bruta, use o PowerShell:")
