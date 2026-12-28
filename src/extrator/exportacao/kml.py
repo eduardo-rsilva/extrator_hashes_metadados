@@ -8,10 +8,20 @@ import os
 from ..caminhos import obter_caminho_curto_dos
 
 
+def _escapar_xml(valor) -> str:
+    """Escapa texto para inserção segura em nós XML/KML."""
+    return html.escape(str(valor), quote=True)
+
+
+def _sanitizar_dados_kml(dados_kml_sujos: dict) -> dict:
+    """Retorna cópia dos metadados KML com todos os valores escapados para XML."""
+    return {k: _escapar_xml(v) if v is not None else None for k, v in dados_kml_sujos.items()}
+
+
 def gerar_kml_pontos(coordenadas_gps, dados_kml_sujos: dict) -> str:
     """Monta o XML KML minificado contendo um Placemark por coordenada de evidência."""
     # Higieniza os dados digitados pelo usuário para não corromper o XML do KML
-    dados_kml = {k: html.escape(str(v)) if v is not None else None for k, v in dados_kml_sujos.items()}
+    dados_kml = _sanitizar_dados_kml(dados_kml_sujos)
 
     # Formatação segura para o My Maps (Bullet points em linha única para não grudar)
     nome_doc = f"Pontos - {dados_kml['caso']} ({dados_kml['laudo']})"
@@ -30,13 +40,14 @@ def gerar_kml_pontos(coordenadas_gps, dados_kml_sujos: dict) -> str:
 
     # Cria um alfinete (Placemark) para cada arquivo, usando ExtendedData para criar uma tabela nativa
     for caminho_completo, lat, lon in coordenadas_gps:
-        nome_arquivo = os.path.basename(caminho_completo)
+        nome_arquivo = _escapar_xml(os.path.basename(caminho_completo))
+        caminho_completo_xml = _escapar_xml(caminho_completo)
         lat_float = float(lat)
         lon_float = float(lon)
 
         # Injeta a variável {desc_placemark} dinamicamente na tag <description>
         kml_content.append(
-            f'<Placemark><name>{nome_arquivo}</name><description>{desc_placemark}</description><ExtendedData><Data name="Caminho Original"><value>{caminho_completo}</value></Data></ExtendedData><Point><coordinates>{lon_float:.6f},{lat_float:.6f}</coordinates></Point></Placemark>')
+            f'<Placemark><name>{nome_arquivo}</name><description>{desc_placemark}</description><ExtendedData><Data name="Caminho Original"><value>{caminho_completo_xml}</value></Data></ExtendedData><Point><coordinates>{lon_float:.6f},{lat_float:.6f}</coordinates></Point></Placemark>')
 
     kml_content.append('</Document></kml>')
     return "".join(kml_content)
@@ -73,13 +84,14 @@ def ordenar_pontos_perimetro(pontos: list[tuple[float, float]]) -> list[tuple[fl
 def gerar_kml_poligono(pontos: list[tuple[float, float]], dados_kml: dict) -> str:
     """Monta o XML KML minificado de polígono de área periciada com perímetro ordenado."""
     pontos_ordenados = ordenar_pontos_perimetro(pontos)
+    dados_escapados = _sanitizar_dados_kml(dados_kml)
 
     # Formatação segura para a pasta Document
-    nome_doc = f"Polígono - {dados_kml['caso']} ({dados_kml['laudo']})"
-    desc_doc = f"Laudo: {dados_kml['laudo']} • Operação: {dados_kml['caso']} • Usuário: {dados_kml['perito']} • Descrição: {dados_kml['descricao']}"
+    nome_doc = f"Polígono - {dados_escapados['caso']} ({dados_escapados['laudo']})"
+    desc_doc = f"Laudo: {dados_escapados['laudo']} • Operação: {dados_escapados['caso']} • Usuário: {dados_escapados['perito']} • Descrição: {dados_escapados['descricao']}"
 
     # Usa o texto do usuário se houver, senão aplica o genérico
-    desc_usuario = dados_kml['descricao']
+    desc_usuario = dados_escapados['descricao']
     desc_placemark = desc_usuario if desc_usuario != "Sem descrição adicional." else "Perímetro geográfico da área periciada."
 
     # Estrutura base do KML com ExtendedData gerando uma TABELA NATIVA
@@ -89,9 +101,9 @@ def gerar_kml_poligono(pontos: list[tuple[float, float]], dados_kml: dict) -> st
         f'<Document><name>{nome_doc}</name><description>{desc_doc}</description>',
         f'<Placemark><name>Área Mapeada</name><description>{desc_placemark}</description>',
         '<ExtendedData>',
-        f'<Data name="Laudo"><value>{dados_kml["laudo"]}</value></Data>',
-        f'<Data name="Operação"><value>{dados_kml["caso"]}</value></Data>',
-        f'<Data name="Usuário"><value>{dados_kml["perito"]}</value></Data>',
+        f'<Data name="Laudo"><value>{dados_escapados["laudo"]}</value></Data>',
+        f'<Data name="Operação"><value>{dados_escapados["caso"]}</value></Data>',
+        f'<Data name="Usuário"><value>{dados_escapados["perito"]}</value></Data>',
         '</ExtendedData>',
         '<Polygon><outerBoundaryIs><LinearRing><coordinates>'
     ]
