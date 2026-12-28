@@ -86,16 +86,16 @@ def _executar_exiftool(
 
 
 def obter_metadados_avancados(caminho_arquivo, extrair_raw=False, mime_pre_calculado=None, cabecalho_hex_pre_calculado=None):
-    # 1. Salva o nome original intacto para usar nas heurísticas de texto e exibição
+    """Distribui o arquivo para o extrator correto baseado na extensão."""
+    # 1. Salva o nome original intacto para extrair extensão real, heurísticas de texto e exibição
     nome_arquivo_original = os.path.basename(caminho_arquivo)
+    extensao = os.path.splitext(nome_arquivo_original)[1].lstrip('.').lower()
 
     # 2. Sobrescreve a variável principal para que TODAS as bibliotecas abaixo leiam com segurança
     caminho_arquivo = obter_caminho_curto_dos(caminho_arquivo)
 
-    """Distribui o arquivo para o extrator correto baseado na extensão."""
     metadados_extras = []
     raw_dump = []
-    extensao = caminho_arquivo.lower().split('.')[-1]
     extensao_falsa_detectada = None
     flags_video = {
         "teve_fps_geral": False,
@@ -184,6 +184,7 @@ def obter_metadados_avancados(caminho_arquivo, extrair_raw=False, mime_pre_calcu
 
             # 3. A lógica original continua intacta: Se achou extensões esperadas e a atual não bate
             if extensoes_esperadas and (extensao not in extensoes_esperadas):
+                ext_apresentada = f".{extensao}" if extensao else "(sem extensão)"
 
                 # 1. TRATAMENTO ESPECÍFICO PARA ARQUIVOS DE TEXTO (Suavização total)
                 if mime_verdadeiro == 'text/plain':
@@ -200,7 +201,7 @@ def obter_metadados_avancados(caminho_arquivo, extrair_raw=False, mime_pre_calcu
                         # Aviso amarelo/moderado para textos com extensões exóticas (ex: .pc, .conf, .yaml)
                         metadados_extras.append("")
                         metadados_extras.append("⚠️ AVISO: EXTENSÃO INCOMUM PARA ARQUIVO DE TEXTO ⚠️")
-                        metadados_extras.append(f"   ↳ Extensão Atual: .{extensao}")
+                        metadados_extras.append(f"   ↳ Extensão Atual: {ext_apresentada}")
                         metadados_extras.append(f"   ↳ Estrutura Real: {mime_verdadeiro.upper()}")
                         metadados_extras.append(
                             "   ↳ Nota: O arquivo possui estrutura de texto puro, mas usa uma extensão não mapeada nos padrões comuns.")
@@ -215,7 +216,7 @@ def obter_metadados_avancados(caminho_arquivo, extrair_raw=False, mime_pre_calcu
                     metadados_extras.append("")
                     metadados_extras.append(
                         "⚠️ ALERTA FORENSE: POSSÍVEL ADULTERAÇÃO DE EXTENSÃO DETECTADA (Magic Bytes) ⚠️")
-                    metadados_extras.append(f"   ↳ Extensão Apresentada: .{extensao}")
+                    metadados_extras.append(f"   ↳ Extensão Apresentada: {ext_apresentada}")
                     metadados_extras.append(f"   ↳ Formato Estrutural Detectado: {mime_verdadeiro.upper()}")
                     metadados_extras.append(f"   ↳ Primeiros Bytes (Offset 0): {cabecalho_hex}")
                     metadados_extras.append(
