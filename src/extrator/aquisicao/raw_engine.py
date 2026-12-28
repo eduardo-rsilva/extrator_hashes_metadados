@@ -49,11 +49,6 @@ def raw_hash_device(
     total = 0
     bytes_read_total = 0
     hash_objs = {}
-
-    # Prepara variáveis de resultado fora do try
-    total = 0
-    bytes_read_total = 0
-    hash_objs = {}
     erros_io_registrados = []
     bytes_zerados_total = 0
 

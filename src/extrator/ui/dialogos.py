@@ -375,12 +375,6 @@ def exibir_dialogo_sobre(
     linha.setFrameShadow(QFrame.Shadow.Sunken)
     layout_principal.addWidget(linha)
 
-    # Linha Divisória
-    linha = QFrame()
-    linha.setFrameShape(QFrame.Shape.HLine)
-    linha.setFrameShadow(QFrame.Shadow.Sunken)
-    layout_principal.addWidget(linha)
-
     # --- SISTEMA DE ABAS ---
     abas = QTabWidget()
     layout_principal.addWidget(abas)
@@ -978,7 +972,7 @@ def exibir_instrucoes_kml(parent) -> None:
         "3. Clique no botão <b>Novo</b> e depois em <b>Importar arquivo para o projeto do mapa</b>.</p>"
         "<hr>"
         "<h3 style='margin-bottom: 5px;'>Opção 2: Google Maps (My Maps)</h3>"
-        "<p style='margin-top: 0;'>1. Acesse o <a href='www.google.com/maps/d/' style='color: #0056b3; text-decoration: none;'><b>Google My Maps</b></a> (logado na sua conta Google).<br>"
+        "<p style='margin-top: 0;'>1. Acesse o <a href='https://www.google.com/maps/d/' style='color: #0056b3; text-decoration: none;'><b>Google My Maps</b></a> (logado na sua conta Google).<br>"
         "2. Clique no botão vermelho <b>Criar um novo mapa</b>.<br>"
         "3. Na caixa flutuante do lado esquerdo, clique no link <b>Importar</b> e selecione o arquivo gerado.</p>"
         "</div>"
