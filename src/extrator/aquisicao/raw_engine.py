@@ -39,13 +39,8 @@ def raw_hash_device(
 
     h = open_device_readonly(device_path)
 
-    # Prepara o arquivo de imagem de destino
+    # Prepara variáveis de resultado e o ponteiro de arquivo antes do try para garantir fechamento no finally
     f_img = None
-    if image_out_path:
-        os.makedirs(os.path.dirname(os.path.abspath(image_out_path)), exist_ok=True)
-        f_img = open(image_out_path, "wb")
-
-    # Prepara variáveis de resultado fora do try
     total = 0
     bytes_read_total = 0
     hash_objs = {}
@@ -53,6 +48,11 @@ def raw_hash_device(
     bytes_zerados_total = 0
 
     try:
+        # Prepara o arquivo de imagem de destino já protegido pelo finally de CloseHandle(h)
+        if image_out_path:
+            os.makedirs(os.path.dirname(os.path.abspath(image_out_path)), exist_ok=True)
+            f_img = open(image_out_path, "wb")
+
         total = device_get_length_bytes(h)
         hash_objs = init_hash_objects(algos)
         buf = ctypes.create_string_buffer(chunk_size)

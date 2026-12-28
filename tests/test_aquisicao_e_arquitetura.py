@@ -5,9 +5,10 @@ from pathlib import Path
 import subprocess
 import sys
 import unittest
+from unittest.mock import patch
 
 from tests import REPO_ROOT, SRC_DIR
-from extrator.aquisicao.raw_engine import _build_runas_command_args
+from extrator.aquisicao.raw_engine import _build_runas_command_args, raw_hash_device
 from extrator.aquisicao.win32_raw import normalize_drive_root, traduzir_erro_windows
 from extrator.atualizacoes import extrair_tupla_versao, ha_versao_mais_recente
 from extrator.caminhos import obter_entrypoint_script
@@ -79,6 +80,45 @@ class TestAquisicaoUtilitarios(unittest.TestCase):
         self.assertTrue(ha_versao_mais_recente("v7.4.0", "7.3.1"))
         self.assertFalse(ha_versao_mais_recente("v7.3.1", "7.3.1"))
         self.assertIsNone(ha_versao_mais_recente("invalida", "7.3.1"))
+
+    def test_raw_hash_device_fecha_handle_quando_falha_abrir_imagem(self):
+        fake_handle = 123456
+        with (
+            patch("extrator.aquisicao.raw_engine.open_device_readonly", return_value=fake_handle),
+            patch("extrator.aquisicao.raw_engine.CloseHandle") as mock_close,
+            patch("extrator.aquisicao.raw_engine.os.makedirs"),
+            patch("builtins.open", side_effect=PermissionError("acesso negado ao destino")),
+        ):
+            with self.assertRaises(PermissionError):
+                raw_hash_device(
+                    device_path=r"\\.\PhysicalDrive9",
+                    algos=["SHA-256"],
+                    chunk_size=4096,
+                    progress_json_path=None,
+                    cancel_flag_path=None,
+                    image_out_path=r"Z:\sem_permissao\imagem.dd",
+                )
+
+        mock_close.assert_called_once_with(fake_handle)
+
+    def test_raw_hash_device_fecha_handle_quando_falha_makedirs_imagem(self):
+        fake_handle = 654321
+        with (
+            patch("extrator.aquisicao.raw_engine.open_device_readonly", return_value=fake_handle),
+            patch("extrator.aquisicao.raw_engine.CloseHandle") as mock_close,
+            patch("extrator.aquisicao.raw_engine.os.makedirs", side_effect=OSError("unidade indisponível")),
+        ):
+            with self.assertRaises(OSError):
+                raw_hash_device(
+                    device_path=r"\\.\PhysicalDrive9",
+                    algos=["SHA-256"],
+                    chunk_size=4096,
+                    progress_json_path=None,
+                    cancel_flag_path=None,
+                    image_out_path=r"Z:\inexistente\imagem.dd",
+                )
+
+        mock_close.assert_called_once_with(fake_handle)
 
 
 class TestArquiteturaEDag(unittest.TestCase):
