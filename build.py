@@ -3,8 +3,13 @@ import shutil
 import os
 import sys
 import hashlib
+from pathlib import Path
 
 from src.extrator_hashes_metadados import VERSAO_APP
+from src.extrator.auditoria_fonte import (
+    calcular_manifesto_fontes,
+    gerar_zip_auditoria_fontes,
+)
 
 # ===== ANTES DE COMPILAR O EXECUTÁVEL =====
 # 1) descompactar exiftool-13.59_64.zip dentro de src/
@@ -13,17 +18,21 @@ from src.extrator_hashes_metadados import VERSAO_APP
 
 # 3) rodar no terminal: compilar.bat
 
-# ===== GERAÇÃO DO HASH DO CÓDIGO FONTE =====
-source_file = os.path.join("src", "extrator_hashes_metadados.py")
-with open(source_file, "rb") as f:
-    source_hash = hashlib.sha256(f.read()).hexdigest().upper()
+# ===== GERAÇÃO DO HASH DO CÓDIGO FONTE (MANIFESTO DETERMINÍSTICO) =====
+src_dir = Path("src")
+source_hash, hashes_arquivos_fonte, _, _ = calcular_manifesto_fontes(src_dir)
 
 hash_module = os.path.join("src", "hash_fonte.py")
-with open(hash_module, "w", encoding="utf-8") as f:
-    f.write('# Arquivo gerado automaticamente durante a compilação.\n')
-    f.write(f'HASH_DO_CODIGO_FONTE = "{source_hash}"\n')
+with open(hash_module, "w", encoding="utf-8", newline="\n") as f:
+    f.write("# Arquivo gerado automaticamente durante a compilação.\n")
+    f.write("# HASH_DO_CODIGO_FONTE corresponde ao SHA-256 do arquivo manifesto_fontes.sha256.\n")
+    f.write(f'HASH_DO_CODIGO_FONTE = "{source_hash}"\n\n')
+    f.write("HASHES_ARQUIVOS_FONTE = {\n")
+    for rel_path, file_hash in hashes_arquivos_fonte.items():
+        f.write(f'    "{rel_path}": "{file_hash}",\n')
+    f.write("}\n")
 
-print(f"Hash do código fonte: {source_hash}")
+print(f"Hash raiz do manifesto de código fonte ({len(hashes_arquivos_fonte)} arquivos .py): {source_hash}")
 print(f"Arquivo {hash_module} gerado.")
 
 # ===== COMPILAÇÃO COM NUITKA =====
@@ -44,9 +53,11 @@ nuitka_command = [
     f"--windows-file-version={VERSAO_APP}.0",
     # ---------------------------------------------------------------
     "--include-data-files=src/app.ico=app.ico",
-    "--include-data-files=src/extrator_hashes_metadados.py=extrator_hashes_metadados.py",
     # Inclui também o arquivo com o hash para auditoria
     "--include-data-files=src/hash_fonte.py=hash_fonte.py",
+
+    # Pacote modular do aplicativo
+    "--include-package=extrator",
 
     # Bibliotecas de extração primárias
     "--include-package=PIL",
@@ -103,9 +114,20 @@ shutil.copytree(origem_magic, destino_magic)
 
 print("Build finalizado com sucesso! A pasta 'extrator_hashes_metadados.dist' está pronta.")
 
+dist_dir = os.path.join("src", "extrator_hashes_metadados.dist")
+
+# ===== GERAÇÃO DO ZIP DE AUDITORIA DO CÓDIGO FONTE NA PASTA .dist =====
+zip_auditoria_dist = Path(dist_dir) / "codigo_fonte_auditoria.zip"
+print(f"Gerando pacote de auditoria do código fonte em {zip_auditoria_dist}...")
+hash_raiz_zip, _ = gerar_zip_auditoria_fontes(src_dir, zip_auditoria_dist, VERSAO_APP)
+assert hash_raiz_zip == source_hash, (
+    "Divergência de integridade durante o build: o código-fonte foi alterado após a "
+    f"geração de src/hash_fonte.py (esperado={source_hash}, obtido={hash_raiz_zip})."
+)
+print(f"Pacote de auditoria validado (SHA-256 do manifesto: {hash_raiz_zip}).")
+
 print("Gerando registro de integridade da pasta .dist (Hashes)...")
 
-dist_dir = os.path.join("src", "extrator_hashes_metadados.dist")
 manifesto_path = os.path.join("src", "hashes_lancamento.sha256")
 
 with open(manifesto_path, "w", encoding="utf-8") as f_out:

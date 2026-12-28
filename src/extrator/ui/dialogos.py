@@ -485,8 +485,8 @@ def exibir_dialogo_sobre(
         "<ul>"
         "<li><b>Compilação em Código Nativo:</b> Graças ao backend em C, os tempos de leitura em lote e cálculo de hashes simultâneos são rigorosamente mais rápidos que aplicações comuns.</li>"
         "<li><b>Atualizações Seguras:</b> Conta com uma rotina em thread separada que comunica-se passivamente com a API do GitHub apenas para alertar o analista sobre novas versões, preservando a estabilidade da interface principal.</li>"
-        "<li><b>Código Aberto:</b> Em conformidade com as boas práticas forenses, o algoritmo de processamento é aberto para auditoria através do botão 'Baixar Código Fonte para Auditoria (.py)' abaixo.</li>"
-        f"<li><b>Assinatura Digital do Código (SHA-256):</b> Este hash valida a integridade do arquivo 'extrator_hashes_metadados.py' incluído neste pacote (mesmo usado para a compilação desta versão {VERSAO_APP}).<br>"
+        "<li><b>Código Aberto:</b> Em conformidade com as boas práticas forenses, todo o código-fonte modularizado (.py) é aberto para auditoria através do botão 'Baixar Código Fonte para Auditoria (.zip)' abaixo, acompanhado do manifesto criptográfico <code>manifesto_fontes.sha256</code> e das instruções em <code>LEIA-ME_AUDITORIA.txt</code>.</li>"
+        f"<li><b>Assinatura Digital do Código (SHA-256 do Manifesto):</b> Este hash corresponde ao SHA-256 do arquivo <code>manifesto_fontes.sha256</code> incluído no pacote ZIP exportado (que lista individualmente todos os arquivos <code>.py</code> usados na compilação desta versão {VERSAO_APP}), e não ao hash do arquivo <code>.zip</code> em si.<br>"
         f"<code style='color: #d9534f; background-color: #f9f2f4; padding: 2px 4px; border-radius: 4px; font-family: Consolas;'>{hash_codigo_fonte}</code></li>"
         "</ul>"
 
@@ -627,7 +627,7 @@ def exibir_dialogo_sobre(
 
     # --- RODAPÉ ---
     layout_botoes = QHBoxLayout()
-    btn_audit = QPushButton("📂 Baixar Código Fonte para Auditoria (.py)")
+    btn_audit = QPushButton("📂 Baixar Código Fonte para Auditoria (.zip)")
     btn_audit.setMinimumHeight(35)
     cor_btn_audit = "#66b2ff" if is_dark else "#005a9e"
     btn_audit.setStyleSheet(f"font-weight: bold; color: {cor_btn_audit};")

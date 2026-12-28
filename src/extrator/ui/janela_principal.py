@@ -10,6 +10,7 @@ import json
 import math
 import msvcrt
 import os
+from pathlib import Path
 import re
 import shutil
 import stat
@@ -76,8 +77,11 @@ from ..atualizacoes import (
     iniciar_checagem_atualizacoes,
     iniciar_checagem_notas_desenvolvedor,
 )
+from ..auditoria_fonte import gerar_zip_auditoria_fontes
 from ..caminhos import (
+    BASE_DIR,
     ICON_PATH,
+    is_running_compiled,
     limpar_arquivos_temporarios as _limpar_arquivos_temporarios,
     obter_caminho_curto_dos,
     obter_caminho_ewfacquire,
@@ -1076,32 +1080,60 @@ class JanelaHashes(UiClassicaMixin, UiModernaMixin, QWidget):
         QApplication.quit()
 
     def exportar_codigo_fonte(self):
-        """Permite que o usuário salve uma cópia do script para auditoria forense"""
+        """Permite que o usuário salve o pacote ZIP do código-fonte e manifesto para auditoria forense."""
         try:
-            # Se estiver rodando como .py, usa o __file__
-            if sys.argv[0].endswith('.py'):
-                caminho_origem = os.path.abspath(__file__)
-            else:
-                # No Nuitka Standalone, o arquivo .py estará na raiz da pasta do .exe
-                diretorio_exe = os.path.dirname(os.path.abspath(sys.executable))
-                caminho_origem = os.path.join(diretorio_exe, "extrator_hashes_metadados.py")
-
-            if not os.path.exists(caminho_origem):
-                QMessageBox.warning(self, "Aviso de Auditoria",
-                    "O arquivo de código-fonte não foi localizado no pacote.\n"
-                    "Certifique-se de que o arquivo 'extrator_hashes_metadados.py' está na pasta do programa.")
-                return
-
+            nome_padrao = f"Codigo_Fonte_Extrator_v{VERSAO_APP}.zip"
             opcoes_salvar = QFileDialog.Option.DontUseNativeDialog
-            caminho_destino, _ = QFileDialog.getSaveFileName(
-                self, "Exportar Código Fonte para Auditoria",
-                "extrator_hashes_metadados_auditoria.py", "Python Script (*.py)",
-                options=opcoes_salvar
-            )
 
-            if caminho_destino:
-                shutil.copy(caminho_origem, caminho_destino)
-                QMessageBox.information(self, "Sucesso", "Código-fonte exportado com sucesso para auditoria.")
+            if is_running_compiled():
+                caminho_origem = BASE_DIR / "codigo_fonte_auditoria.zip"
+                caminho_origem_seguro = obter_caminho_curto_dos(str(caminho_origem))
+                if not os.path.exists(caminho_origem_seguro):
+                    QMessageBox.warning(
+                        self,
+                        "Aviso de Auditoria",
+                        "O pacote de auditoria do código-fonte não foi localizado na pasta do programa.\n"
+                        "Certifique-se de que o arquivo 'codigo_fonte_auditoria.zip' está na pasta do programa."
+                    )
+                    return
+
+                caminho_destino, _ = QFileDialog.getSaveFileName(
+                    self,
+                    "Exportar Código Fonte para Auditoria",
+                    nome_padrao,
+                    "Arquivos ZIP (*.zip)",
+                    options=opcoes_salvar,
+                )
+
+                if caminho_destino:
+                    if not caminho_destino.lower().endswith(".zip"):
+                        caminho_destino += ".zip"
+                    caminho_destino_seguro = obter_caminho_curto_dos(caminho_destino)
+                    shutil.copy2(caminho_origem_seguro, caminho_destino_seguro)
+                    QMessageBox.information(
+                        self,
+                        "Sucesso",
+                        "Pacote de código-fonte (.zip) e manifesto SHA-256 exportados com sucesso para auditoria."
+                    )
+            else:
+                caminho_destino, _ = QFileDialog.getSaveFileName(
+                    self,
+                    "Exportar Código Fonte para Auditoria",
+                    nome_padrao,
+                    "Arquivos ZIP (*.zip)",
+                    options=opcoes_salvar,
+                )
+
+                if caminho_destino:
+                    if not caminho_destino.lower().endswith(".zip"):
+                        caminho_destino += ".zip"
+                    caminho_destino_seguro = obter_caminho_curto_dos(caminho_destino)
+                    gerar_zip_auditoria_fontes(BASE_DIR, Path(caminho_destino_seguro), VERSAO_APP)
+                    QMessageBox.information(
+                        self,
+                        "Sucesso",
+                        "Pacote de código-fonte (.zip) e manifesto SHA-256 gerados com sucesso para auditoria."
+                    )
         except Exception as e:
             QMessageBox.critical(self, "Erro", f"Falha ao exportar código: {e}")
 
