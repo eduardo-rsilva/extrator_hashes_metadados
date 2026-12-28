@@ -75,8 +75,11 @@ class WorkerExtracao(QThread):
         self.nuvem_event.set()
 
     def solicitar_cancelamento(self) -> None:
-        """Sinaliza o cancelamento da extração em andamento."""
+        """Sinaliza o cancelamento da extração em andamento e destrava eventual espera de nuvem."""
         self.cancelar_operacao = True
+        if not self.nuvem_event.is_set():
+            self.nuvem_resposta = False
+            self.nuvem_event.set()
 
     # noinspection PyTypeChecker
     def _obter_metadados_e_hashes_worker(self, caminho_arquivo, algos_selecionados, extrair_metadados=False, extrair_nfe=False) -> dict[str, Any]:
@@ -101,8 +104,10 @@ class WorkerExtracao(QThread):
                             }
                             self.sig_perguntar_nuvem.emit(payload)
                             self.nuvem_event.wait()  # Trava a Thread até o usuário responder na GUI
-                            self.ignorar_nuvem_nativa = self.nuvem_resposta
                             self.nuvem_event.clear()
+                            if self.cancelar_operacao:
+                                return {'sucesso': False, 'erro': 'OPERAÇÃO CANCELADA PELO USUÁRIO'}
+                            self.ignorar_nuvem_nativa = self.nuvem_resposta
                             if not self.ignorar_nuvem_nativa:
                                 return {'sucesso': False,
                                         'erro': 'ARQUIVO EM NUVEM DETECTADO: Proteção mantida pelo perito.'}
@@ -127,8 +132,10 @@ class WorkerExtracao(QThread):
                                     }
                                     self.sig_perguntar_nuvem.emit(payload)
                                     self.nuvem_event.wait()
-                                    self.ignorar_google_drive = self.nuvem_resposta
                                     self.nuvem_event.clear()
+                                    if self.cancelar_operacao:
+                                        return {'sucesso': False, 'erro': 'OPERAÇÃO CANCELADA PELO USUÁRIO'}
+                                    self.ignorar_google_drive = self.nuvem_resposta
                                     if not self.ignorar_google_drive:
                                         return {'sucesso': False,
                                                 'erro': f'DISCO VIRTUAL EM NUVEM DETECTADO ({rotulo.upper()}): Leitura bloqueada.'}

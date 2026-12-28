@@ -2603,6 +2603,7 @@ class JanelaHashes(UiClassicaMixin, UiModernaMixin, QWidget):
         )
 
         if rc <= 32:
+            self._raw_cancel_flag = None
             self._desativar_modo_admin_visual()
             self.destravar_interface()
             if rc == 5:
@@ -2804,6 +2805,7 @@ class JanelaHashes(UiClassicaMixin, UiModernaMixin, QWidget):
             self._salvar_relatorio_automatico()
 
             # --- LIMPEZA DO DIRETÓRIO TEMPORÁRIO ---
+            self._raw_cancel_flag = None
             try:
                 diretorio_temp = os.path.dirname(self._raw_out_json)
                 if os.path.exists(diretorio_temp):
@@ -2877,7 +2879,71 @@ class JanelaHashes(UiClassicaMixin, UiModernaMixin, QWidget):
         salvar_config(config)
 
     def closeEvent(self, event):
-        """Intercepta o fechamento, alerta sobre o Write-Blocker, salva as configurações e limpa rastros."""
+        """Intercepta o fechamento, encerra processamentos ativos com segurança, alerta sobre Write-Blocker e limpa rastros."""
+
+        # ==========================================================
+        # 0. VERIFICAÇÃO DE PROCESSAMENTO / AQUISIÇÃO EM ANDAMENTO
+        # ==========================================================
+        worker_ativo = hasattr(self, 'worker') and self.worker is not None and self.worker.isRunning()
+        raw_ativo = hasattr(self, '_raw_timer') and self._raw_timer is not None and self._raw_timer.isActive()
+
+        if getattr(self, 'processando', False) or worker_ativo or raw_ativo:
+            msg_proc = QMessageBox(self)
+            msg_proc.setWindowTitle("Processamento em Andamento")
+            msg_proc.setIcon(QMessageBox.Icon.Warning)
+
+            fonte_proc = msg_proc.font()
+            fonte_proc.setPointSize(11)
+            msg_proc.setFont(fonte_proc)
+
+            msg_proc.setText("<b>Existe uma extração ou aquisição forense em andamento!</b>")
+            msg_proc.setInformativeText(
+                "Se você fechar o programa agora, o processamento atual será cancelado "
+                "para liberar arquivos, locks e dispositivos com segurança.\n\n"
+                "Deseja cancelar o processamento e fechar o programa?"
+            )
+            btn_cancelar_e_fechar = msg_proc.addButton(
+                "Cancelar processamento e fechar",
+                QMessageBox.ButtonRole.DestructiveRole,
+            )
+            btn_continuar = msg_proc.addButton(
+                "Continuar processamento",
+                QMessageBox.ButtonRole.RejectRole,
+            )
+            msg_proc.setDefaultButton(btn_continuar)
+            msg_proc.exec()
+
+            if msg_proc.clickedButton() != btn_cancelar_e_fechar:
+                event.ignore()
+                return
+
+            # Cancela Worker (QThread) e/ou grava CANCELAR.flag para o helper RAW elevado
+            self.acao_cancelar()
+
+            if hasattr(self, 'timer_tempo') and self.timer_tempo.isActive():
+                self.timer_tempo.stop()
+            if hasattr(self, '_raw_timer') and self._raw_timer is not None and self._raw_timer.isActive():
+                self._raw_timer.stop()
+
+            # Desconecta sinais e aguarda término limpo da QThread antes de destruir a janela
+            if hasattr(self, 'worker') and self.worker is not None:
+                for sinal in (
+                    self.worker.sig_texto_append,
+                    self.worker.sig_progresso_arquivo,
+                    self.worker.sig_progresso_total,
+                    self.worker.sig_lbl_arquivo,
+                    self.worker.sig_lbl_total,
+                    self.worker.sig_sync_bytes,
+                    self.worker.sig_apagar_ultima_linha,
+                    self.worker.sig_perguntar_nuvem,
+                    self.worker.sig_conclusao,
+                ):
+                    try:
+                        sinal.disconnect()
+                    except Exception:
+                        pass
+                if self.worker.isRunning():
+                    self.worker.wait(5000)
 
         # ==========================================================
         # 1. VERIFICAÇÃO DO WRITE-BLOCKER ANTES DE FECHAR
@@ -2930,6 +2996,10 @@ class JanelaHashes(UiClassicaMixin, UiModernaMixin, QWidget):
         # ==========================================================
         # 2. ROTINA ORIGINAL DE FECHAMENTO (SÓ RODA SE ELE DECIDIR FECHAR)
         # ==========================================================
+
+        # Para o timer de monitoramento do Write-Blocker antes de fechar
+        if hasattr(self, 'timer_wb') and self.timer_wb is not None and self.timer_wb.isActive():
+            self.timer_wb.stop()
 
         # Usa a função centralizada de salvamento de configurações
         if hasattr(self, 'salvar_estado_atual'):
@@ -4078,6 +4148,11 @@ class JanelaHashes(UiClassicaMixin, UiModernaMixin, QWidget):
 
     def responder_pergunta_nuvem(self, payload):
         """Abre a caixa de diálogo na Main Thread travando a extração com segurança."""
+        if self.cancelar_operacao:
+            if hasattr(self, 'worker') and self.worker is not None:
+                self.worker.responder_nuvem(False)
+            return
+
         msg_box = QMessageBox(self)
 
         # Padronização de Fonte tamanho 11
