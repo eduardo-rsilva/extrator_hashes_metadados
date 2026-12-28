@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
-"""Componentes de interface e workers assíncronos do Extrator."""
+"""Componentes de interface e workers assíncronos do Extrator.
 
-from .worker import WorkerExtracao
-
-__all__ = ["WorkerExtracao"]
+Submódulos são importados sob demanda para evitar carregamento antecipado de
+PySide6.QtWidgets ao importar apenas ``temas`` ou ``worker``.
+"""
