@@ -51,6 +51,39 @@ from .bibliotecas import (
 )
 from .sistema_windows import detectar_ads_windows, identificar_arquitetura_executavel
 
+_EXIFTOOL_FLAGS_PADRAO = (
+    "-charset", "filename=latin",
+    "-charset", "utf8",
+    "-j", "-G", "-a", "-ee",
+    "-api", "largefilesupport=1",
+    "-c", "%+.6f",
+)
+
+
+def _executar_exiftool(
+    caminho_exiftool: str,
+    caminho_arquivo: str,
+    *,
+    timeout: int = 15,
+    args: list[str] | None = None,
+) -> dict | None:
+    """Executa o ExifTool com as flags forenses padrão e retorna o primeiro objeto JSON (ou None)."""
+    flags = list(_EXIFTOOL_FLAGS_PADRAO) if args is None else list(args)
+    cmd = [caminho_exiftool, *flags, caminho_arquivo]
+    processo = subprocess.run(
+        cmd,
+        capture_output=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=timeout,
+        creationflags=0x08000000 if os.name == "nt" else 0,
+    )
+    if processo.returncode == 0:
+        dados_json = json.loads(processo.stdout)
+        if dados_json:
+            return dados_json[0]
+    return None
+
 
 def obter_metadados_avancados(caminho_arquivo, extrair_raw=False, mime_pre_calculado=None, cabecalho_hex_pre_calculado=None):
     # 1. Salva o nome original intacto para usar nas heurísticas de texto e exibição
@@ -312,89 +345,76 @@ def obter_metadados_avancados(caminho_arquivo, extrair_raw=False, mime_pre_calcu
         # --- TENTATIVA 1: ExifTool (Forense e Completo) ---
         if caminho_exiftool:
             try:
-                cmd = [caminho_exiftool, "-charset", "filename=latin", "-charset", "utf8", "-j", "-G", "-a", "-ee", "-api", "largefilesupport=1", "-c", "%+.6f", caminho_arquivo]
+                meta = _executar_exiftool(caminho_exiftool, caminho_arquivo, timeout=max_wait_time)
+                if meta:
+                    exiftool_executado = True
+                    if extrair_raw:
+                        raw_dump.append("\n=== EXIFTOOL (RAW) ===")
+                        for key_raw, val_raw in meta.items():
+                            raw_dump.append(f"{key_raw}: {val_raw}")
+                    usou_exiftool = True
 
-                processo = subprocess.run(
-                    cmd,
-                    capture_output=True,
-                    encoding='utf-8',
-                    errors='replace',
-                    timeout=max_wait_time,
-                    creationflags=0x08000000 if os.name == 'nt' else 0
-                )
+                    largura = meta.get('File:ImageWidth') or meta.get('Composite:ImageWidth') or meta.get(
+                        'EXIF:ExifImageWidth')
+                    altura = meta.get('File:ImageHeight') or meta.get('Composite:ImageHeight') or meta.get(
+                        'EXIF:ExifImageHeight')
+                    if largura and altura:
+                        metadados_extras.append(f"Resolução: {largura}x{altura} pixels")
 
-                if processo.returncode == 0:
-                    dados_json = json.loads(processo.stdout)
-                    if dados_json:
-                        meta = dados_json[0]
-                        exiftool_executado = True
-                        if extrair_raw:
-                            raw_dump.append("\n=== EXIFTOOL (RAW) ===")
-                            for key_raw, val_raw in meta.items():
-                                raw_dump.append(f"{key_raw}: {val_raw}")
-                        usou_exiftool = True
+                    formato = meta.get('File:FileType')
+                    if formato:
+                        metadados_extras.append(f"Formato: {formato}")
 
-                        largura = meta.get('File:ImageWidth') or meta.get('Composite:ImageWidth') or meta.get(
-                            'EXIF:ExifImageWidth')
-                        altura = meta.get('File:ImageHeight') or meta.get('Composite:ImageHeight') or meta.get(
-                            'EXIF:ExifImageHeight')
-                        if largura and altura:
-                            metadados_extras.append(f"Resolução: {largura}x{altura} pixels")
+                    dpi_x = meta.get('EXIF:XResolution') or meta.get('IFD0:XResolution')
+                    dpi_y = meta.get('EXIF:YResolution') or meta.get('IFD0:YResolution')
+                    if dpi_x and dpi_y:
+                        metadados_extras.append(f"DPI: {int(dpi_x)}x{int(dpi_y)}")
+                    else:
+                        metadados_extras.append("DPI: Não especificado (Padrão: 96x96)")
 
-                        formato = meta.get('File:FileType')
-                        if formato:
-                            metadados_extras.append(f"Formato: {formato}")
+                    marca = meta.get('IFD0:Make') or meta.get('EXIF:Make')
+                    modelo = meta.get('IFD0:Model') or meta.get('EXIF:Model')
+                    if modelo:
+                        disp = f"{marca} {modelo}" if marca else modelo
+                        metadados_extras.append(f"📷 Dispositivo (EXIF): {disp.strip()}")
 
-                        dpi_x = meta.get('EXIF:XResolution') or meta.get('IFD0:XResolution')
-                        dpi_y = meta.get('EXIF:YResolution') or meta.get('IFD0:YResolution')
-                        if dpi_x and dpi_y:
-                            metadados_extras.append(f"DPI: {int(dpi_x)}x{int(dpi_y)}")
+                    data_captura = meta.get('EXIF:DateTimeOriginal') or meta.get('IFD0:ModifyDate')
+                    if data_captura:
+                        fuso = meta.get('EXIF:OffsetTimeOriginal') or meta.get('EXIF:OffsetTime')
+                        if fuso:
+                            metadados_extras.append(
+                                f"⏱️ Data de Captura (EXIF): {data_captura} (Fuso: {fuso})")
                         else:
-                            metadados_extras.append("DPI: Não especificado (Padrão: 96x96)")
+                            metadados_extras.append(f"⏱️ Data de Captura (EXIF): {data_captura}")
 
-                        marca = meta.get('IFD0:Make') or meta.get('EXIF:Make')
-                        modelo = meta.get('IFD0:Model') or meta.get('EXIF:Model')
-                        if modelo:
-                            disp = f"{marca} {modelo}" if marca else modelo
-                            metadados_extras.append(f"📷 Dispositivo (EXIF): {disp.strip()}")
+                    software = meta.get('IFD0:Software') or meta.get('EXIF:Software') or meta.get(
+                        'XMP:CreatorTool')
+                    if software:
+                        metadados_extras.append(f"💻 Software/Editor: {software}")
 
-                        data_captura = meta.get('EXIF:DateTimeOriginal') or meta.get('IFD0:ModifyDate')
-                        if data_captura:
-                            fuso = meta.get('EXIF:OffsetTimeOriginal') or meta.get('EXIF:OffsetTime')
-                            if fuso:
-                                metadados_extras.append(
-                                    f"⏱️ Data de Captura (EXIF): {data_captura} (Fuso: {fuso})")
-                            else:
-                                metadados_extras.append(f"⏱️ Data de Captura (EXIF): {data_captura}")
+                    gps_lat = meta.get('Composite:GPSLatitude')
+                    gps_lon = meta.get('Composite:GPSLongitude')
+                    if gps_lat and gps_lon:
+                        try:
+                            lat_float = float(gps_lat)
+                            lon_float = float(gps_lon)
+                            link_maps = f"https://www.google.com/maps/search/?api=1&query={lat_float:.6f},{lon_float:.6f}"
+                            metadados_extras.append(
+                                f"📍 GPS (Latitude, Longitude): {lat_float:.6f}, {lon_float:.6f}")
+                            metadados_extras.append(f"   ↳ Visualizar no Mapa: {link_maps}")
+                        except ValueError:
+                            metadados_extras.append(f"📍 GPS (Bruto): {gps_lat}, {gps_lon}")
 
-                        software = meta.get('IFD0:Software') or meta.get('EXIF:Software') or meta.get(
-                            'XMP:CreatorTool')
-                        if software:
-                            metadados_extras.append(f"💻 Software/Editor: {software}")
-
-                        gps_lat = meta.get('Composite:GPSLatitude')
-                        gps_lon = meta.get('Composite:GPSLongitude')
-                        if gps_lat and gps_lon:
-                            try:
-                                lat_float = float(gps_lat)
-                                lon_float = float(gps_lon)
-                                link_maps = f"https://www.google.com/maps/search/?api=1&query={lat_float:.6f},{lon_float:.6f}"
-                                metadados_extras.append(
-                                    f"📍 GPS (Latitude, Longitude): {lat_float:.6f}, {lon_float:.6f}")
-                                metadados_extras.append(f"   ↳ Visualizar no Mapa: {link_maps}")
-                            except ValueError:
-                                metadados_extras.append(f"📍 GPS (Bruto): {gps_lat}, {gps_lon}")
-
-                        orientacao = meta.get('EXIF:Orientation') or meta.get('IFD0:Orientation')
-                        if orientacao:
-                            orientacoes = {
-                                '1': 'Normal', '2': 'Espelhado horizontal', '3': 'Rotacionado 180°',
-                                '4': 'Espelhado vertical', '5': 'Rotacionado 90° CCW + Espelhado horizontal',
-                                '6': 'Rotacionado 90° CW', '7': 'Rotacionado 90° CW + Espelhado horizontal',
-                                '8': 'Rotacionado 90° CCW'
-                            }
-                            desc = orientacoes.get(str(orientacao), f'Código {orientacao}')
-                            metadados_extras.append(f"🔄 Orientação (EXIF): {orientacao} — {desc}")
+                    orientacao = meta.get('EXIF:Orientation') or meta.get('IFD0:Orientation')
+                    if orientacao:
+                        orientacoes = {
+                            '1': 'Normal', '2': 'Espelhado horizontal', '3': 'Rotacionado 180°',
+                            '4': 'Espelhado vertical', '5': 'Rotacionado 90° CCW + Espelhado horizontal',
+                            '6': 'Rotacionado 90° CW', '7': 'Rotacionado 90° CW + Espelhado horizontal',
+                            '8': 'Rotacionado 90° CCW'
+                        }
+                        desc = orientacoes.get(str(orientacao), f'Código {orientacao}')
+                        metadados_extras.append(f"🔄 Orientação (EXIF): {orientacao} — {desc}")
 
 
             except subprocess.TimeoutExpired:
@@ -652,183 +672,175 @@ def obter_metadados_avancados(caminho_arquivo, extrair_raw=False, mime_pre_calcu
         caminho_exiftool = obter_caminho_exiftool()
         if caminho_exiftool:
             try:
-                cmd = [caminho_exiftool, "-charset", "filename=latin", "-charset", "utf8", "-j", "-G", "-a", "-ee", "-api", "largefilesupport=1", "-c", "%+.6f", caminho_arquivo]
-                processo = subprocess.run(
-                    cmd, capture_output=True, encoding='utf-8', errors='replace', timeout=20,
-                    creationflags=0x08000000 if os.name == 'nt' else 0
-                )
+                meta = _executar_exiftool(caminho_exiftool, caminho_arquivo, timeout=20)
+                if meta:
+                    exiftool_executado = True
+                    if extrair_raw:
+                        raw_dump.append("\n=== EXIFTOOL (RAW) ===")
+                        for key_raw, val_raw in meta.items():
+                            raw_dump.append(f"{key_raw}: {val_raw}")
+                    exif_video_telemetria = False
 
-                if processo.returncode == 0:
-                    dados_json = json.loads(processo.stdout)
-                    if dados_json:
-                        meta = dados_json[0]
-                        exiftool_executado = True
-                        if extrair_raw:
-                            raw_dump.append("\n=== EXIFTOOL (RAW) ===")
-                            for key_raw, val_raw in meta.items():
-                                raw_dump.append(f"{key_raw}: {val_raw}")
-                        exif_video_telemetria = False
+                    data_criacao = meta.get('QuickTime:CreateDate') or meta.get(
+                        'QuickTime:ContentCreateDate')
+                    data_modificacao = meta.get('QuickTime:ModifyDate')
+                    if data_criacao:
+                        fuso = meta.get('QuickTime:LocationInformation') or meta.get('XMP:Timezone')
+                        if fuso:
+                            metadados_extras.append(
+                                f"⏱️ Data de Criação do Vídeo: {data_criacao}(Fuso: {fuso})")
+                        else:
+                            metadados_extras.append(f"⏱️ Data de Criação do Vídeo: {data_criacao}")
+                        exif_video_telemetria = True
+                    if data_modificacao and data_modificacao != data_criacao:
+                        metadados_extras.append(f"⏱️ Data de Modificação do Vídeo: {data_modificacao}")
+                        exif_video_telemetria = True
 
-                        data_criacao = meta.get('QuickTime:CreateDate') or meta.get(
-                            'QuickTime:ContentCreateDate')
-                        data_modificacao = meta.get('QuickTime:ModifyDate')
-                        if data_criacao:
-                            fuso = meta.get('QuickTime:LocationInformation') or meta.get('XMP:Timezone')
-                            if fuso:
-                                metadados_extras.append(
-                                    f"⏱️ Data de Criação do Vídeo: {data_criacao}(Fuso: {fuso})")
+                    make = meta.get('QuickTime:Make')
+                    model = meta.get('QuickTime:Model')
+                    if model:
+                        disp = f"{make} {model}" if make else model
+                        metadados_extras.append(f"📱 Dispositivo (ExifTool):{disp.strip()}")
+                        exif_video_telemetria = True
+
+                    software = meta.get('QuickTime:Software') or meta.get('XMP:CreatorTool')
+                    if software:
+                        metadados_extras.append(f"💻 Software/Editor: {software}")
+                        exif_video_telemetria = True
+
+                    video_codec = meta.get('QuickTime:VideoCodec') or meta.get('RIFF:VideoCodec')
+                    audio_codec = meta.get('QuickTime:AudioCodec') or meta.get('RIFF:AudioCodec')
+                    if video_codec:
+                        metadados_extras.append(f"Codec de Vídeo (ExifTool): {video_codec}")
+                        exif_video_telemetria = True
+                    if audio_codec:
+                        metadados_extras.append(f"Codec de Áudio (ExifTool): {audio_codec}")
+                        exif_video_telemetria = True
+
+                    avg_bitrate = meta.get('QuickTime:AvgBitrate') or meta.get('RIFF:AvgBitRate')
+                    if avg_bitrate:
+                        metadados_extras.append(f"Taxa de Bits Média (ExifTool): {avg_bitrate}")
+                        exif_video_telemetria = True
+
+                    rotation = (meta.get('Composite:Rotation') or meta.get(
+                        'QuickTime:Rotation') or meta.get('Track1:Rotation') or meta.get('RIFF:Rotation'))
+                    if rotation:
+                        metadados_extras.append(f"🔄 Rotação do Vídeo: {rotation}°")
+                        exif_video_telemetria = True
+
+                    matrix = meta.get('QuickTime:MatrixStructure') or meta.get('Track1:MatrixStructure')
+                    if matrix:
+                        try:
+                            if isinstance(matrix, str):
+                                valores_matriz = [float(v) for v in matrix.replace(',', ' ').split() if
+                                                  v.strip()]
+                            elif isinstance(matrix, list):
+                                valores_matriz = [float(v) for v in matrix]
                             else:
-                                metadados_extras.append(f"⏱️ Data de Criação do Vídeo: {data_criacao}")
-                            exif_video_telemetria = True
-                        if data_modificacao and data_modificacao != data_criacao:
-                            metadados_extras.append(f"⏱️ Data de Modificação do Vídeo: {data_modificacao}")
-                            exif_video_telemetria = True
+                                valores_matriz = []
 
-                        make = meta.get('QuickTime:Make')
-                        model = meta.get('QuickTime:Model')
-                        if model:
-                            disp = f"{make} {model}" if make else model
-                            metadados_extras.append(f"📱 Dispositivo (ExifTool):{disp.strip()}")
-                            exif_video_telemetria = True
+                            if len(valores_matriz) >= 5:
+                                escala_x = valores_matriz[0]
+                                escala_y = valores_matriz[4]
+                                espelhamentos = []
+                                if escala_x < 0: espelhamentos.append("Horizontal")
+                                if escala_y < 0: espelhamentos.append("Vertical")
 
-                        software = meta.get('QuickTime:Software') or meta.get('XMP:CreatorTool')
-                        if software:
-                            metadados_extras.append(f"💻 Software/Editor: {software}")
-                            exif_video_telemetria = True
-
-                        video_codec = meta.get('QuickTime:VideoCodec') or meta.get('RIFF:VideoCodec')
-                        audio_codec = meta.get('QuickTime:AudioCodec') or meta.get('RIFF:AudioCodec')
-                        if video_codec:
-                            metadados_extras.append(f"Codec de Vídeo (ExifTool): {video_codec}")
-                            exif_video_telemetria = True
-                        if audio_codec:
-                            metadados_extras.append(f"Codec de Áudio (ExifTool): {audio_codec}")
-                            exif_video_telemetria = True
-
-                        avg_bitrate = meta.get('QuickTime:AvgBitrate') or meta.get('RIFF:AvgBitRate')
-                        if avg_bitrate:
-                            metadados_extras.append(f"Taxa de Bits Média (ExifTool): {avg_bitrate}")
-                            exif_video_telemetria = True
-
-                        rotation = (meta.get('Composite:Rotation') or meta.get(
-                            'QuickTime:Rotation') or meta.get('Track1:Rotation') or meta.get('RIFF:Rotation'))
-                        if rotation:
-                            metadados_extras.append(f"🔄 Rotação do Vídeo: {rotation}°")
-                            exif_video_telemetria = True
-
-                        matrix = meta.get('QuickTime:MatrixStructure') or meta.get('Track1:MatrixStructure')
-                        if matrix:
-                            try:
-                                if isinstance(matrix, str):
-                                    valores_matriz = [float(v) for v in matrix.replace(',', ' ').split() if
-                                                      v.strip()]
-                                elif isinstance(matrix, list):
-                                    valores_matriz = [float(v) for v in matrix]
+                                if espelhamentos:
+                                    tipo_espelhamento = " + ".join(espelhamentos)
+                                    metadados_extras.append(
+                                        f"🪞 Espelhamento Detectado (Vídeo): Sim ({tipo_espelhamento})")
                                 else:
-                                    valores_matriz = []
-
-                                if len(valores_matriz) >= 5:
-                                    escala_x = valores_matriz[0]
-                                    escala_y = valores_matriz[4]
-                                    espelhamentos = []
-                                    if escala_x < 0: espelhamentos.append("Horizontal")
-                                    if escala_y < 0: espelhamentos.append("Vertical")
-
-                                    if espelhamentos:
-                                        tipo_espelhamento = " + ".join(espelhamentos)
-                                        metadados_extras.append(
-                                            f"🪞 Espelhamento Detectado (Vídeo): Sim ({tipo_espelhamento})")
-                                    else:
-                                        metadados_extras.append(
-                                            "🪞 Espelhamento Detectado (Vídeo): Não (Orientação nativa/original)")
-                                    exif_video_telemetria = True
-                            except Exception:
-                                pass
-
-                        gps_lat = meta.get('Composite:GPSLatitude')
-                        gps_lon = meta.get('Composite:GPSLongitude')
-                        if gps_lat and gps_lon:
-                            try:
-                                lat_float = float(gps_lat)
-                                lon_float = float(gps_lon)
-                                link_maps = f"https://www.google.com/maps/search/?api=1&query={lat_float:.6f},{lon_float:.6f}"
-                                metadados_extras.append(
-                                    f"📍 GPS (Latitude, Longitude): {lat_float:.6f}, {lon_float:.6f}")
-                                metadados_extras.append(f" ↳ Visualizar no Mapa: {link_maps}")
+                                    metadados_extras.append(
+                                        "🪞 Espelhamento Detectado (Vídeo): Não (Orientação nativa/original)")
                                 exif_video_telemetria = True
-                            except ValueError:
-                                metadados_extras.append(f"📍 GPS (Bruto): {gps_lat}, {gps_lon}")
+                        except Exception:
+                            pass
 
-                        gps_alt = meta.get('QuickTime:GPSAltitude')
-                        if gps_alt:
-                            metadados_extras.append(f"📏 Altitude GPS: {gps_alt} m")
-                            exif_video_telemetria = True
-
-                        gps_speed = meta.get('QuickTime:GPSSpeed')
-                        if gps_speed:
-                            metadados_extras.append(f"🏎️ Velocidade GPS: {gps_speed}")
-                            exif_video_telemetria = True
-
-                        content_id = meta.get('QuickTime:ContentIdentifier')
-                        if content_id:
-                            metadados_extras.append(f"🆔 Content Identifier (UUID): {content_id}")
-                            exif_video_telemetria = True
-
-                        serial = (meta.get('QuickTime:CameraSerialNumber') or meta.get(
-                            'XMP:CameraSerialNumber') or meta.get('QuickTime:UniqueID') or meta.get(
-                            'DJI:DeviceSerialNumber'))
-                        if serial:
-                            metadados_extras.append(f"🔢 Número de Série do Dispositivo: {serial}")
-                            exif_video_telemetria = True
-
-                        if not data_criacao and not model:
+                    gps_lat = meta.get('Composite:GPSLatitude')
+                    gps_lon = meta.get('Composite:GPSLongitude')
+                    if gps_lat and gps_lon:
+                        try:
+                            lat_float = float(gps_lat)
+                            lon_float = float(gps_lon)
+                            link_maps = f"https://www.google.com/maps/search/?api=1&query={lat_float:.6f},{lon_float:.6f}"
                             metadados_extras.append(
-                                "⚠️ Metadados de autoria e data ausentes — possível remoção intencional de metadados(metadata stripping).")
+                                f"📍 GPS (Latitude, Longitude): {lat_float:.6f}, {lon_float:.6f}")
+                            metadados_extras.append(f" ↳ Visualizar no Mapa: {link_maps}")
                             exif_video_telemetria = True
+                        except ValueError:
+                            metadados_extras.append(f"📍 GPS (Bruto): {gps_lat}, {gps_lon}")
 
-                        metadados_str = ' '.join(str(v).lower() for v in meta.values() if v)
-                        dvr_keywords = ['hikvision', 'dahua', 'intelbras', 'standalone', 'dvr', 'nvr']
-                        dvr_detectado = [kw for kw in dvr_keywords if kw in metadados_str]
-                        if dvr_detectado:
+                    gps_alt = meta.get('QuickTime:GPSAltitude')
+                    if gps_alt:
+                        metadados_extras.append(f"📏 Altitude GPS: {gps_alt} m")
+                        exif_video_telemetria = True
+
+                    gps_speed = meta.get('QuickTime:GPSSpeed')
+                    if gps_speed:
+                        metadados_extras.append(f"🏎️ Velocidade GPS: {gps_speed}")
+                        exif_video_telemetria = True
+
+                    content_id = meta.get('QuickTime:ContentIdentifier')
+                    if content_id:
+                        metadados_extras.append(f"🆔 Content Identifier (UUID): {content_id}")
+                        exif_video_telemetria = True
+
+                    serial = (meta.get('QuickTime:CameraSerialNumber') or meta.get(
+                        'XMP:CameraSerialNumber') or meta.get('QuickTime:UniqueID') or meta.get(
+                        'DJI:DeviceSerialNumber'))
+                    if serial:
+                        metadados_extras.append(f"🔢 Número de Série do Dispositivo: {serial}")
+                        exif_video_telemetria = True
+
+                    if not data_criacao and not model:
+                        metadados_extras.append(
+                            "⚠️ Metadados de autoria e data ausentes — possível remoção intencional de metadados(metadata stripping).")
+                        exif_video_telemetria = True
+
+                    metadados_str = ' '.join(str(v).lower() for v in meta.values() if v)
+                    dvr_keywords = ['hikvision', 'dahua', 'intelbras', 'standalone', 'dvr', 'nvr']
+                    dvr_detectado = [kw for kw in dvr_keywords if kw in metadados_str]
+                    if dvr_detectado:
+                        metadados_extras.append(
+                            f"🎥 Indício de Câmera de Vigilância/DVR detectado: {', '.join(dvr_detectado)}")
+                        exif_video_telemetria = True
+
+                    for chave, valor in meta.items():
+                        chave_lower = chave.lower()
+                        if 'drone' in chave_lower or 'gimbal' in chave_lower:
                             metadados_extras.append(
-                                f"🎥 Indício de Câmera de Vigilância/DVR detectado: {', '.join(dvr_detectado)}")
+                                f"🚁 Telemetria de Drone: {chave.split(':')[-1]} = {valor}")
                             exif_video_telemetria = True
 
-                        for chave, valor in meta.items():
-                            chave_lower = chave.lower()
-                            if 'drone' in chave_lower or 'gimbal' in chave_lower:
-                                metadados_extras.append(
-                                    f"🚁 Telemetria de Drone: {chave.split(':')[-1]} = {valor}")
-                                exif_video_telemetria = True
+                    comment = meta.get('QuickTime:Comment') or meta.get('RIFF:Comment')
+                    if comment:
+                        metadados_extras.append(f"Comentário do Vídeo: {comment}")
+                        exif_video_telemetria = True
 
-                        comment = meta.get('QuickTime:Comment') or meta.get('RIFF:Comment')
-                        if comment:
-                            metadados_extras.append(f"Comentário do Vídeo: {comment}")
-                            exif_video_telemetria = True
+                    description = meta.get('QuickTime:Description')
+                    if description:
+                        metadados_extras.append(f"Descrição do Vídeo: {description}")
+                        exif_video_telemetria = True
 
-                        description = meta.get('QuickTime:Description')
-                        if description:
-                            metadados_extras.append(f"Descrição do Vídeo: {description}")
-                            exif_video_telemetria = True
+                    producer = meta.get('QuickTime:Producer') or meta.get('XMP:Producer')
+                    if producer:
+                        metadados_extras.append(f"Produtor do Vídeo: {producer}")
+                        exif_video_telemetria = True
 
-                        producer = meta.get('QuickTime:Producer') or meta.get('XMP:Producer')
-                        if producer:
-                            metadados_extras.append(f"Produtor do Vídeo: {producer}")
-                            exif_video_telemetria = True
+                    vendor = meta.get('QuickTime:Vendor')
+                    if vendor:
+                        metadados_extras.append(f"Fabricante (Vendor): {vendor}")
+                        exif_video_telemetria = True
 
-                        vendor = meta.get('QuickTime:Vendor')
-                        if vendor:
-                            metadados_extras.append(f"Fabricante (Vendor): {vendor}")
-                            exif_video_telemetria = True
+                    riff_software = meta.get('RIFF:Software')
+                    if riff_software and not software:
+                        metadados_extras.append(f"Software do Container (RIFF): {riff_software}")
+                        exif_video_telemetria = True
 
-                        riff_software = meta.get('RIFF:Software')
-                        if riff_software and not software:
-                            metadados_extras.append(f"Software do Container (RIFF): {riff_software}")
-                            exif_video_telemetria = True
-
-                        if not exif_video_telemetria:
-                            metadados_extras.append(
-                                "ℹ️ ExifTool analisou o vídeo, mas não encontrou metadados forenses adicionais(GPS, dispositivo, data de criação).")
+                    if not exif_video_telemetria:
+                        metadados_extras.append(
+                            "ℹ️ ExifTool analisou o vídeo, mas não encontrou metadados forenses adicionais(GPS, dispositivo, data de criação).")
 
 
             except subprocess.TimeoutExpired:
@@ -1253,45 +1265,37 @@ def obter_metadados_avancados(caminho_arquivo, extrair_raw=False, mime_pre_calcu
             caminho_exiftool = obter_caminho_exiftool()
             if caminho_exiftool:
                 try:
-                    cmd = [caminho_exiftool, "-charset", "filename=latin", "-charset", "utf8", "-j", "-G", "-a", "-ee", "-api", "largefilesupport=1", "-c", "%+.6f", caminho_arquivo]
-                    processo = subprocess.run(
-                        cmd, capture_output=True, encoding='utf-8', errors='replace', timeout=15,
-                        creationflags=0x08000000 if os.name == 'nt' else 0
-                    )
+                    meta = _executar_exiftool(caminho_exiftool, caminho_arquivo, timeout=15)
+                    if meta:
+                        exiftool_executado = True
+                        if extrair_raw:
+                            raw_dump.append("\n=== EXIFTOOL (RAW) ===")
+                            for key_raw, val_raw in meta.items():
+                                raw_dump.append(f"{key_raw}: {val_raw}")
 
-                    if processo.returncode == 0:
-                        dados_json = json.loads(processo.stdout)
-                        if dados_json:
-                            meta = dados_json[0]
-                            exiftool_executado = True
-                            if extrair_raw:
-                                raw_dump.append("\n=== EXIFTOOL (RAW) ===")
-                                for key_raw, val_raw in meta.items():
-                                    raw_dump.append(f"{key_raw}: {val_raw}")
+                        extraiu_pelo_exiftool = False
 
-                            extraiu_pelo_exiftool = False
+                        duracao = meta.get('Composite:Duration') or meta.get('System:Duration')
+                        if duracao and not extraiu_algo:
+                            metadados_extras.append(f"Duração (ExifTool): {duracao}")
+                            extraiu_pelo_exiftool = True
 
-                            duracao = meta.get('Composite:Duration') or meta.get('System:Duration')
-                            if duracao and not extraiu_algo:
-                                metadados_extras.append(f"Duração (ExifTool): {duracao}")
-                                extraiu_pelo_exiftool = True
+                        artista = None
+                        for chave, valor in meta.items():
+                            if chave.endswith(':Artist') or chave.endswith(':Author') or chave.endswith(
+                                    ':Creator'):
+                                artista = valor
+                                break
 
-                            artista = None
-                            for chave, valor in meta.items():
-                                if chave.endswith(':Artist') or chave.endswith(':Author') or chave.endswith(
-                                        ':Creator'):
-                                    artista = valor
-                                    break
+                        if artista and not extraiu_algo:
+                            metadados_extras.append(f"Autor/Criador (ExifTool): {artista}")
+                            extraiu_pelo_exiftool = True
 
-                            if artista and not extraiu_algo:
-                                metadados_extras.append(f"Autor/Criador (ExifTool): {artista}")
-                                extraiu_pelo_exiftool = True
-
-                            if not extraiu_pelo_exiftool and not extraiu_algo:
-                                metadados_extras.append(
-                                    "ℹ️ Formato lido pelo ExifTool, mas nenhum dado de autoria ou duração encontrado.")
-                            else:
-                                extraiu_algo = True
+                        if not extraiu_pelo_exiftool and not extraiu_algo:
+                            metadados_extras.append(
+                                "ℹ️ Formato lido pelo ExifTool, mas nenhum dado de autoria ou duração encontrado.")
+                        else:
+                            extraiu_algo = True
 
                 except subprocess.TimeoutExpired:
                     nome_arq = nome_arquivo_original
@@ -1396,41 +1400,34 @@ def obter_metadados_avancados(caminho_arquivo, extrair_raw=False, mime_pre_calcu
         caminho_exiftool = obter_caminho_exiftool()
         if caminho_exiftool:
             try:
-                cmd = [caminho_exiftool, "-charset", "filename=latin", "-charset", "utf8", "-j", "-G", "-a", "-ee", "-api", "largefilesupport=1", "-c", "%+.6f", caminho_arquivo]
-                processo = subprocess.run(cmd, capture_output=True, encoding='utf-8', errors='replace',
-                                          timeout=15,
-                                          creationflags=0x08000000 if os.name == 'nt' else 0)
+                meta = _executar_exiftool(caminho_exiftool, caminho_arquivo, timeout=15)
+                if meta:
+                    exiftool_executado = True
+                    if extrair_raw:
+                        raw_dump.append("\n=== EXIFTOOL (RAW) ===")
+                        for key_raw, val_raw in meta.items():
+                            raw_dump.append(f"{key_raw}: {val_raw}")
+                    extraiu_algo = False
 
-                if processo.returncode == 0:
-                    dados_json = json.loads(processo.stdout)
-                    if dados_json:
-                        meta = dados_json[0]
-                        exiftool_executado = True
-                        if extrair_raw:
-                            raw_dump.append("\n=== EXIFTOOL (RAW) ===")
-                            for key_raw, val_raw in meta.items():
-                                raw_dump.append(f"{key_raw}: {val_raw}")
-                        extraiu_algo = False
+                    comentario = meta.get('ZIP:Comment') or meta.get('Bencode:Comment')
+                    if comentario:
+                        metadados_extras.append(f"Comentário Embutido: {comentario}")
+                        extraiu_algo = True
 
-                        comentario = meta.get('ZIP:Comment') or meta.get('Bencode:Comment')
-                        if comentario:
-                            metadados_extras.append(f"Comentário Embutido: {comentario}")
-                            extraiu_algo = True
+                    criador = meta.get('RTF:Author') or meta.get('Bencode:CreatedBy')
+                    if criador:
+                        metadados_extras.append(f"Autor/Criador: {criador}")
+                        extraiu_algo = True
 
-                        criador = meta.get('RTF:Author') or meta.get('Bencode:CreatedBy')
-                        if criador:
-                            metadados_extras.append(f"Autor/Criador: {criador}")
-                            extraiu_algo = True
+                    data_criacao = meta.get('Bencode:CreationDate')
+                    if data_criacao:
+                        metadados_extras.append(f"Data de Criação (Interna): {data_criacao}")
+                        extraiu_algo = True
 
-                        data_criacao = meta.get('Bencode:CreationDate')
-                        if data_criacao:
-                            metadados_extras.append(f"Data de Criação (Interna): {data_criacao}")
-                            extraiu_algo = True
-
-                        if not extraiu_algo:
-                            metadados_extras.append("ℹ️ Metadados avançados não localizados.")
-                            metadados_extras.append(
-                                "   ↳ O ExifTool analisou o arquivo, mas não encontrou informações de autoria ou comentários suportados para este formato. A estrutura interna permanece preservada.")
+                    if not extraiu_algo:
+                        metadados_extras.append("ℹ️ Metadados avançados não localizados.")
+                        metadados_extras.append(
+                            "   ↳ O ExifTool analisou o arquivo, mas não encontrou informações de autoria ou comentários suportados para este formato. A estrutura interna permanece preservada.")
 
 
             except subprocess.TimeoutExpired:
@@ -1455,19 +1452,11 @@ def obter_metadados_avancados(caminho_arquivo, extrair_raw=False, mime_pre_calcu
         caminho_exiftool_complementar = obter_caminho_exiftool()
         if caminho_exiftool_complementar:
             try:
-                cmd_comp = [caminho_exiftool_complementar, "-charset", "filename=latin", "-charset", "utf8", "-j", "-G", "-a", "-ee", "-api", "largefilesupport=1", "-c", "%+.6f", caminho_arquivo]
-                proc_comp = subprocess.run(
-                    cmd_comp, capture_output=True, encoding='utf-8', errors='replace', timeout=15,
-                    creationflags=0x08000000 if os.name == 'nt' else 0
-                )
-
-                if proc_comp.returncode == 0:
-                    json_comp = json.loads(proc_comp.stdout)
-                    if json_comp:
-                        meta_comp = json_comp[0]
-                        raw_dump.append("\n=== EXIFTOOL (RAW DUMP COMPLEMENTAR) ===")
-                        for k_raw, v_raw in meta_comp.items():
-                            raw_dump.append(f"{k_raw}: {v_raw}")
+                meta_comp = _executar_exiftool(caminho_exiftool_complementar, caminho_arquivo, timeout=15)
+                if meta_comp:
+                    raw_dump.append("\n=== EXIFTOOL (RAW DUMP COMPLEMENTAR) ===")
+                    for k_raw, v_raw in meta_comp.items():
+                        raw_dump.append(f"{k_raw}: {v_raw}")
 
             except subprocess.TimeoutExpired:
                 nome_arq = nome_arquivo_original
