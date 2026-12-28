@@ -16,6 +16,7 @@ from PySide6.QtCore import QThread, Signal
 
 from ..aquisicao.win32_raw import DRIVE_CDROM, get_drive_type
 from ..caminhos import obter_caminho_curto_dos, obter_caminho_longo
+from ..constantes import MAPA_MODELO_DETALHADO, MAPA_UF
 from ..forense.bibliotecas import obter_motor_magic
 from ..forense.hashing import detectar_arquivo_vazio
 from ..forense.metadados import obter_metadados_avancados
@@ -529,27 +530,6 @@ class WorkerExtracao(QThread):
 
         # --- LISTAGEM FINAL DAS NOTAS ANTES DO RESUMO ---
         if self.notas_fiscais_encontradas:
-            # Dicionários de tradução forense
-            MAPA_UF = {
-                '11': 'Rondônia (RO)', '12': 'Acre (AC)', '13': 'Amazonas (AM)', '14': 'Roraima (RR)',
-                '15': 'Pará (PA)', '16': 'Amapá (AP)', '17': 'Tocantins (TO)', '21': 'Maranhão (MA)',
-                '22': 'Piauí (PI)', '23': 'Ceará (CE)', '24': 'Rio Grande do Norte (RN)',
-                '25': 'Paraíba (PB)', '26': 'Pernambuco (PE)', '27': 'Alagoas (AL)', '28': 'Sergipe (SE)',
-                '29': 'Bahia (BA)', '31': 'Minas Gerais (MG)', '32': 'Espírito Santo (ES)',
-                '33': 'Rio de Janeiro (RJ)', '35': 'São Paulo (SP)', '41': 'Paraná (PR)',
-                '42': 'Santa Catarina (SC)', '43': 'Rio Grande do Sul (RS)', '50': 'Mato Grosso do Sul (MS)',
-                '51': 'Mato Grosso (MT)', '52': 'Goiás (GO)', '53': 'Distrito Federal (DF)'
-            }
-
-            MAPA_MODELO = {
-                '55': 'NF-e (Nota Fiscal Eletrônica)',
-                '57': 'CT-e (Conhecimento de Transporte Eletrônico)',
-                '58': 'MDF-e (Manifesto Eletrônico de Documentos Fiscais)',
-                '59': 'CF-e-SAT (Cupom Fiscal Eletrônico)',
-                '65': 'NFC-e (Nota Fiscal de Consumidor)',
-                '67': 'CT-e OS (Conhecimento de Transporte para Outros Serviços)'
-            }
-
             self.sig_texto_append.emit("=" * 60)
             self.sig_texto_append.emit("📊 RELATÓRIO DE NOTAS FISCAIS IDENTIFICADAS")
             self.sig_texto_append.emit("=" * 60)
@@ -570,7 +550,7 @@ class WorkerExtracao(QThread):
                     uf_traduzida = MAPA_UF.get(cod_uf, "UF Desconhecida")
 
                     cod_modelo = chave[20:22]
-                    modelo_traduzido = MAPA_MODELO.get(cod_modelo, "Modelo Desconhecido")
+                    modelo_traduzido = MAPA_MODELO_DETALHADO.get(cod_modelo, "Modelo Desconhecido")
 
                     self.sig_texto_append.emit(f"    ▪ Chave de Acesso : {chave}")
                     self.sig_texto_append.emit(f"    ▪ UF do Emitente  : {cod_uf} - {uf_traduzida}")

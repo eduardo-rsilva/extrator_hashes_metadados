@@ -99,3 +99,36 @@ FORMATOS_GERAIS = (FORMATOS_PDF + FORMATOS_OFFICE_XML + FORMATOS_OFFICE_LEGADO +
                    FORMATOS_ATALHOS + FORMATOS_EXECUTAVEIS + FORMATOS_EMAIL_EML +
                    FORMATOS_EMAIL_MSG + FORMATOS_COMPACTADOS + FORMATOS_TORRENT + FORMATOS_RTF + FORMATOS_KML)
 # ---------------------------------------------------
+
+# --- DICIONÁRIOS DE TRADUÇÃO FORENSE (SEFAZ / NF-e) ---
+MAPA_UF = {
+    '11': 'Rondônia (RO)', '12': 'Acre (AC)', '13': 'Amazonas (AM)', '14': 'Roraima (RR)',
+    '15': 'Pará (PA)', '16': 'Amapá (AP)', '17': 'Tocantins (TO)', '21': 'Maranhão (MA)',
+    '22': 'Piauí (PI)', '23': 'Ceará (CE)', '24': 'Rio Grande do Norte (RN)',
+    '25': 'Paraíba (PB)', '26': 'Pernambuco (PE)', '27': 'Alagoas (AL)', '28': 'Sergipe (SE)',
+    '29': 'Bahia (BA)', '31': 'Minas Gerais (MG)', '32': 'Espírito Santo (ES)',
+    '33': 'Rio de Janeiro (RJ)', '35': 'São Paulo (SP)', '41': 'Paraná (PR)',
+    '42': 'Santa Catarina (SC)', '43': 'Rio Grande do Sul (RS)', '50': 'Mato Grosso do Sul (MS)',
+    '51': 'Mato Grosso (MT)', '52': 'Goiás (GO)', '53': 'Distrito Federal (DF)',
+}
+
+# Siglas curtas (usadas na coluna "Modelo" da exportação CSV/Excel)
+MAPA_MODELO = {
+    '55': 'NF-e',
+    '57': 'CT-e',
+    '58': 'MDF-e',
+    '59': 'CF-e-SAT',
+    '65': 'NFC-e',
+    '67': 'CT-e OS',
+}
+
+# Descrições completas (usadas no relatório textual de Notas Fiscais do Worker)
+MAPA_MODELO_DETALHADO = {
+    '55': 'NF-e (Nota Fiscal Eletrônica)',
+    '57': 'CT-e (Conhecimento de Transporte Eletrônico)',
+    '58': 'MDF-e (Manifesto Eletrônico de Documentos Fiscais)',
+    '59': 'CF-e-SAT (Cupom Fiscal Eletrônico)',
+    '65': 'NFC-e (Nota Fiscal de Consumidor)',
+    '67': 'CT-e OS (Conhecimento de Transporte para Outros Serviços)',
+}
+# ------------------------------------------------------

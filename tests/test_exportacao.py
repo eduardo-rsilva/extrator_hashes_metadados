@@ -9,6 +9,8 @@ import unittest
 import xml.etree.ElementTree as ET
 
 import tests  # noqa: F401 - garante src/ em sys.path
+from extrator import constantes
+from extrator.exportacao import csv_nfe
 from extrator.exportacao.csv_nfe import exportar_notas_fiscais_csv
 from extrator.exportacao.kml import (
     extrair_pontos_unicos,
@@ -21,6 +23,23 @@ KML_NS = {"kml": "http://www.opengis.net/kml/2.2"}
 
 
 class TestExportacaoCsvNfe(unittest.TestCase):
+    def test_mapas_fiscais_centralizados_e_consistentes(self):
+        self.assertEqual(len(constantes.MAPA_UF), 27)
+        self.assertEqual(constantes.MAPA_UF["35"], "São Paulo (SP)")
+        self.assertEqual(constantes.MAPA_UF["53"], "Distrito Federal (DF)")
+
+        chaves_modelo = {"55", "57", "58", "59", "65", "67"}
+        self.assertEqual(set(constantes.MAPA_MODELO.keys()), chaves_modelo)
+        self.assertEqual(set(constantes.MAPA_MODELO_DETALHADO.keys()), chaves_modelo)
+        for cod in chaves_modelo:
+            self.assertTrue(
+                constantes.MAPA_MODELO_DETALHADO[cod].startswith(constantes.MAPA_MODELO[cod])
+            )
+
+        # Garante mesma referência importada em csv_nfe (sem duplicação)
+        self.assertIs(csv_nfe.MAPA_UF, constantes.MAPA_UF)
+        self.assertIs(csv_nfe.MAPA_MODELO, constantes.MAPA_MODELO)
+
     def test_csv_nfe_bom_cabecalho_e_linha_sintetica(self):
         chave_44 = "35260311222333000181550010000012341123456789"
         notas = [
