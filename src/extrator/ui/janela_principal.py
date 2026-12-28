@@ -118,6 +118,7 @@ from ..forense.bibliotecas import (
 from ..forense.hashing import detectar_arquivo_vazio
 from ..forense.sistema_windows import (
     formatar_bytes_dinamico,
+    listar_discos_fisicos_windows,
     obter_info_hardware_por_letra,
     obter_info_volume,
     obter_serial_hardware,
@@ -1211,31 +1212,17 @@ class JanelaHashes(UiClassicaMixin, UiModernaMixin, QWidget):
 
                 out.append((letter, root, dtype, "LOGICO", "", capacidade_str))
 
-        # 2. Lista os Discos Físicos (PhysicalDrives) via WMIC
-        try:
-            # Usamos o formato de tabela padrão pois é mais fácil isolar a última coluna (Size)
-            resultado = subprocess.run(
-                ["wmic", "diskdrive", "get", "deviceid,model,size"],
-                capture_output=True, text=True, creationflags=0x08000000
-            )
-            linhas = resultado.stdout.strip().splitlines()
-
-            for linha in linhas[1:]:  # Pula o cabeçalho (DeviceID, Model, Size)
-                linha = linha.strip()
-                if not linha: continue
-
-                partes = linha.split()
-                if len(partes) >= 3:
-                    device_id = partes[0].strip()  # Primeiro elemento é o DeviceID
-                    size_bytes = partes[-1].strip()  # Último elemento é o Size
-                    model = " ".join(partes[1:-1]).strip()  # Tudo no meio é o Modelo
-
-                    if device_id.upper().startswith("\\\\.\\PHYSICALDRIVE"):
-                        num = device_id.upper().replace("\\\\.\\PHYSICALDRIVE", "")
-                        capacidade_str = formatar_bytes(size_bytes)
-                        out.append((f"Disco {num}", device_id, DRIVE_FIXED, "FISICO", model, capacidade_str))
-        except Exception:
-            pass
+        # 2. Lista os Discos Físicos (PhysicalDrives) via PowerShell (CIM) com fallback WMIC
+        for disco in listar_discos_fisicos_windows():
+            capacidade_str = formatar_bytes(disco["size"])
+            out.append((
+                f"Disco {disco['numero']}",
+                disco["device_id"],
+                DRIVE_FIXED,
+                "FISICO",
+                disco["model"],
+                capacidade_str,
+            ))
 
         return out
 

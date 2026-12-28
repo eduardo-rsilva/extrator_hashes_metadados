@@ -1,12 +1,97 @@
 # -*- coding: utf-8 -*-
 import ctypes
 from ctypes import wintypes
+import json
 import os
 import re
 import struct
 import subprocess
 
 from ..caminhos import obter_caminho_curto_dos
+
+
+def listar_discos_fisicos_windows() -> list[dict]:
+    """Lista discos físicos (PhysicalDrives) do Windows.
+
+    Caminho primário: PowerShell via ``Get-CimInstance Win32_DiskDrive`` (Windows 10/11 e 24H2+ sem ``wmic``).
+    Fallback automático: ``wmic diskdrive`` para máquinas legadas ou PowerShell restrito.
+    Retorna lista de dicts ``{"device_id", "numero", "model", "size"}`` sem lançar exceção em falhas.
+    """
+    creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000) if os.name == "nt" else 0
+    discos: list[dict] = []
+
+    # 1. Caminho primário: PowerShell (Get-CimInstance Win32_DiskDrive -> JSON)
+    ps_script = (
+        "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; "
+        "Get-CimInstance -ClassName Win32_DiskDrive | "
+        "Select-Object DeviceID, Model, Size | "
+        "ConvertTo-Json -Compress"
+    )
+    try:
+        resultado = subprocess.run(
+            ["powershell", "-NoProfile", "-Command", ps_script],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=10,
+            creationflags=creationflags,
+        )
+        stdout = (resultado.stdout or "").strip()
+        if resultado.returncode == 0 and stdout:
+            dados = json.loads(stdout)
+            itens = [dados] if isinstance(dados, dict) else (dados if isinstance(dados, list) else [])
+            for item in itens:
+                if not isinstance(item, dict):
+                    continue
+                device_id = str(item.get("DeviceID") or "").strip()
+                if device_id.upper().startswith("\\\\.\\PHYSICALDRIVE"):
+                    num = device_id.upper().replace("\\\\.\\PHYSICALDRIVE", "").strip()
+                    model = str(item.get("Model") or "").strip()
+                    discos.append({
+                        "device_id": device_id,
+                        "numero": num,
+                        "model": model,
+                        "size": item.get("Size"),
+                    })
+    except Exception:
+        discos = []
+
+    if discos:
+        return discos
+
+    # 2. Fallback automático: WMIC legado (captura FileNotFoundError/OSError no Windows 11 24H2+)
+    try:
+        resultado = subprocess.run(
+            ["wmic", "diskdrive", "get", "deviceid,model,size"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            creationflags=creationflags,
+        )
+        if resultado.returncode == 0 and resultado.stdout:
+            linhas = resultado.stdout.strip().splitlines()
+            for linha in linhas[1:]:  # Pula o cabeçalho (DeviceID, Model, Size)
+                linha = linha.strip()
+                if not linha:
+                    continue
+                partes = linha.split()
+                if len(partes) >= 3:
+                    device_id = partes[0].strip()
+                    size_bytes = partes[-1].strip()
+                    model = " ".join(partes[1:-1]).strip()
+                    if device_id.upper().startswith("\\\\.\\PHYSICALDRIVE"):
+                        num = device_id.upper().replace("\\\\.\\PHYSICALDRIVE", "").strip()
+                        discos.append({
+                            "device_id": device_id,
+                            "numero": num,
+                            "model": model,
+                            "size": size_bytes,
+                        })
+    except (FileNotFoundError, OSError, subprocess.SubprocessError, Exception):
+        pass
+
+    return discos
 
 
 def obter_info_hardware_por_letra(letra_unidade: str) -> dict:
