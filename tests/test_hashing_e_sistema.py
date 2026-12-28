@@ -1,12 +1,14 @@
 # -*- coding: utf-8 -*-
 """Testes de hashing, detecção de arquivo vazio, formatação de bytes e listagem de discos."""
 
+import ctypes
 import hashlib
 import json
+import os
 import subprocess
 from types import MappingProxyType
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 import zlib
 
 import tests  # noqa: F401 - garante src/ em sys.path
@@ -20,6 +22,7 @@ from extrator.forense.hashing import (
 from extrator.forense.sistema_windows import (
     formatar_bytes_dinamico,
     listar_discos_fisicos_windows,
+    obter_info_volume,
 )
 
 TODOS_ALGOS = ["CRC32", "MD5", "SHA-1", "SHA-256", "SHA-384", "SHA-512"]
@@ -159,6 +162,65 @@ class TestSistemaWindows(unittest.TestCase):
 
         self.assertEqual(mock_run.call_count, 2)
         self.assertEqual(discos, [])
+
+    def test_obter_info_volume_passa_tamanho_em_wchars_nao_em_bytes(self):
+        chamadas = {}
+
+        def fake_get_vol_info(
+            root_path,
+            vol_buf,
+            vol_size,
+            serial_ptr,
+            max_comp_ptr,
+            flags_ptr,
+            fs_buf,
+            fs_size,
+        ):
+            chamadas["vol_size"] = vol_size
+            chamadas["vol_len"] = len(vol_buf)
+            chamadas["vol_sizeof"] = ctypes.sizeof(vol_buf)
+            chamadas["fs_size"] = fs_size
+            chamadas["fs_len"] = len(fs_buf)
+            chamadas["fs_sizeof"] = ctypes.sizeof(fs_buf)
+            vol_buf.value = "EVIDENCIA_01"
+            fs_buf.value = "NTFS"
+            serial_ptr._obj.value = 0x1A2B3C4D
+            return 1
+
+        def fake_disk_free(root_path, free_caller, total_bytes, free_total):
+            total_bytes._obj.value = 1024 * 1024 * 1024
+            return 1
+
+        fake_kernel32 = MagicMock()
+        fake_kernel32.GetVolumeInformationW.side_effect = fake_get_vol_info
+        fake_kernel32.GetDiskFreeSpaceExW.side_effect = fake_disk_free
+        fake_kernel32.GetDriveTypeW.return_value = 3
+
+        with (
+            patch("extrator.forense.sistema_windows.os.name", "nt"),
+            patch("extrator.forense.sistema_windows.ctypes.windll.kernel32", fake_kernel32),
+        ):
+            info = obter_info_volume(r"E:\pasta\arquivo.bin")
+
+        self.assertIsNotNone(info)
+        self.assertEqual(chamadas["vol_size"], chamadas["vol_len"])
+        self.assertEqual(chamadas["fs_size"], chamadas["fs_len"])
+        self.assertNotEqual(chamadas["vol_size"], chamadas["vol_sizeof"])
+        self.assertNotEqual(chamadas["fs_size"], chamadas["fs_sizeof"])
+        self.assertEqual(info["unidade"], "E:\\")
+        self.assertEqual(info["rotulo"], "EVIDENCIA_01")
+        self.assertEqual(info["serial"], "1A2B-3C4D")
+        self.assertEqual(info["sistema_arquivos"], "NTFS")
+        self.assertIn("1,00 GB", info["capacidade"])
+
+    @unittest.skipUnless(os.name == "nt", "Teste Win32 real apenas no Windows")
+    def test_obter_info_volume_real_no_drive_sistema(self):
+        drive_so = os.environ.get("SystemDrive", "C:") + "\\"
+        info = obter_info_volume(drive_so)
+        self.assertIsNotNone(info)
+        self.assertEqual(info["unidade"].upper(), drive_so.upper())
+        self.assertRegex(info["serial"], r"^[0-9A-F]{4}-[0-9A-F]{4}$")
+        self.assertTrue(bool(info["sistema_arquivos"]))
 
 
 if __name__ == "__main__":

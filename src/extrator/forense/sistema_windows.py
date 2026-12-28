@@ -418,16 +418,39 @@ def obter_info_volume(caminho):
 
         kernel32 = ctypes.windll.kernel32
 
-        # 1. Tenta obter Rótulo, Serial e FS
+        kernel32.GetVolumeInformationW.argtypes = [
+            wintypes.LPCWSTR,
+            wintypes.LPWSTR,
+            wintypes.DWORD,
+            ctypes.POINTER(wintypes.DWORD),
+            ctypes.POINTER(wintypes.DWORD),
+            ctypes.POINTER(wintypes.DWORD),
+            wintypes.LPWSTR,
+            wintypes.DWORD,
+        ]
+        kernel32.GetVolumeInformationW.restype = wintypes.BOOL
+
+        kernel32.GetDiskFreeSpaceExW.argtypes = [
+            wintypes.LPCWSTR,
+            ctypes.POINTER(ctypes.c_ulonglong),
+            ctypes.POINTER(ctypes.c_ulonglong),
+            ctypes.POINTER(ctypes.c_ulonglong),
+        ]
+        kernel32.GetDiskFreeSpaceExW.restype = wintypes.BOOL
+
+        kernel32.GetDriveTypeW.argtypes = [wintypes.LPCWSTR]
+        kernel32.GetDriveTypeW.restype = wintypes.UINT
+
+        # 1. Tenta obter Rótulo, Serial e FS (tamanhos de buffer em WCHARs, não em bytes)
         sucesso = kernel32.GetVolumeInformationW(
             ctypes.c_wchar_p(drive),
             volume_name_buffer,
-            ctypes.sizeof(volume_name_buffer),
+            len(volume_name_buffer),
             ctypes.byref(serial_number),
             ctypes.byref(max_component_length),
             ctypes.byref(file_system_flags),
             file_system_name_buffer,
-            ctypes.sizeof(file_system_name_buffer)
+            len(file_system_name_buffer)
         )
 
         # 2. Tenta obter o tamanho total da unidade
