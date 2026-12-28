@@ -1,0 +1,172 @@
+# -*- coding: utf-8 -*-
+"""Testes dos validadores puros de Cadeia de Custódia e Notas Fiscais Eletrônicas."""
+
+import hashlib
+from pathlib import Path
+import tempfile
+import unittest
+import zipfile
+
+import tests  # noqa: F401 - garante src/ em sys.path
+from extrator.validacao.custodia import (
+    ValidadorCustodia,
+    _reunir_hashes_quebrados_pdf,
+)
+from extrator.validacao.nfe import (
+    extrair_dados_nfe,
+    validar_chave_nfe,
+    validar_cnpj,
+)
+
+
+def _gerar_chave_nfe_valida(
+    uf: str = "35",
+    aamm: str = "2603",
+    cnpj: str = "11222333000181",
+    modelo: str = "55",
+    serie: str = "001",
+    numero: str = "000001234",
+    tp_emis: str = "1",
+    cnf: str = "12345678",
+) -> str:
+    base = f"{uf}{aamm}{cnpj}{modelo}{serie}{numero}{tp_emis}{cnf}"
+    assert len(base) == 43
+    soma = 0
+    peso = 2
+    for ch in reversed(base):
+        soma += int(ch) * peso
+        peso = 2 if peso == 9 else peso + 1
+    resto = soma % 11
+    dv = 0 if resto in (0, 1) else 11 - resto
+    return f"{base}{dv}"
+
+
+class TestValidadorCustodia(unittest.TestCase):
+    def setUp(self):
+        self.md5_a = hashlib.md5(b"evidencia A").hexdigest().upper()
+        self.sha256_a = hashlib.sha256(b"evidencia A").hexdigest().upper()
+        self.md5_b = hashlib.md5(b"evidencia B").hexdigest().upper()
+        self.sha256_b = hashlib.sha256(b"evidencia B").hexdigest().upper()
+
+        self.texto_ref = (
+            f"Arquivo: foto1.jpg\n"
+            f"MD5: {self.md5_a}\n"
+            f"SHA-256: {self.sha256_a}\n\n"
+            f"Arquivo: foto2.jpg\n"
+            f"MD5: {self.md5_b}\n"
+            f"SHA-256: {self.sha256_b}\n"
+        )
+
+    def test_bloco_valido(self):
+        val = ValidadorCustodia(self.texto_ref)
+        self.assertEqual(len(val.blocos), 2)
+
+        status, msg = val.validar("foto1.jpg", {"MD5": self.md5_a, "SHA-256": self.sha256_a})
+        self.assertEqual(status, 1)
+        self.assertIn("CONFERE", msg)
+
+        status_raw, msg_raw = val.validar_hash_simples({"SHA-256": self.sha256_b})
+        self.assertEqual(status_raw, 1)
+        self.assertIn("CONFERE", msg_raw)
+
+    def test_divergencia_parcial(self):
+        val = ValidadorCustodia(self.texto_ref)
+        status, msg = val.validar("foto1.jpg", {"MD5": self.md5_a, "SHA-256": self.sha256_b})
+        self.assertEqual(status, 4)
+        self.assertIn("ALERTA PARCIAL", msg)
+
+        status_raw, msg_raw = val.validar_hash_simples({"MD5": self.md5_a, "SHA-256": self.sha256_b})
+        self.assertEqual(status_raw, 2)
+        self.assertIn("ALERTA PARCIAL", msg_raw)
+
+    def test_divergencia_total_e_crc32_ignorado(self):
+        val = ValidadorCustodia(self.texto_ref)
+        status, _ = val.validar("desconhecido.bin", {"MD5": "0" * 32})
+        self.assertEqual(status, 3)
+
+        status_crc, _ = val.validar("foto1.jpg", {"CRC32": "DEADBEEF"})
+        self.assertEqual(status_crc, 3)
+
+    def test_reunir_hashes_quebrados_pdf(self):
+        sha256 = hashlib.sha256(b"quebra pdf").hexdigest().upper()
+        sha512 = hashlib.sha512(b"quebra pdf 512").hexdigest().upper()
+        sha1 = hashlib.sha1(b"nao fundir").hexdigest().upper()
+
+        texto_quebrado = (
+            f"SHA-256: {sha256[:32]}\u200b\n{sha256[32:]}\n"
+            f"SHA-512: {sha512[:64]}\r\n{sha512[64:]}\n"
+            f"Distintos: {sha1}\n{sha256}\n"
+        )
+        curado = _reunir_hashes_quebrados_pdf(texto_quebrado)
+        self.assertIn(sha256, curado)
+        self.assertIn(sha512, curado)
+        # SHA-1 (40) + SHA-256 (64) = 104 (não é tamanho válido) -> permanecem separados
+        self.assertIn(f"{sha1}\n{sha256}", curado)
+
+
+class TestValidacaoNfe(unittest.TestCase):
+    def test_validar_cnpj(self):
+        self.assertTrue(validar_cnpj("11222333000181"))
+        self.assertFalse(validar_cnpj("11222333000182"))  # DV inválido
+        self.assertFalse(validar_cnpj("00000000000000"))  # Todos dígitos iguais
+        self.assertFalse(validar_cnpj("1122233300018"))   # Tamanho < 14
+        self.assertFalse(validar_cnpj("1122233300018A"))  # Não numérico
+
+    def test_validar_chave_nfe(self):
+        chave_ok = _gerar_chave_nfe_valida()
+        self.assertTrue(validar_chave_nfe(chave_ok))
+
+        # DV adulterado
+        dv_errado = "0" if chave_ok[-1] != "0" else "1"
+        self.assertFalse(validar_chave_nfe(chave_ok[:-1] + dv_errado))
+
+        # UF inválida (99), mês inválido (13), modelo inválido (99), CNPJ inválido
+        self.assertFalse(validar_chave_nfe(_gerar_chave_nfe_valida(uf="99")))
+        self.assertFalse(validar_chave_nfe(_gerar_chave_nfe_valida(aamm="2613")))
+        self.assertFalse(validar_chave_nfe(_gerar_chave_nfe_valida(modelo="99")))
+        self.assertFalse(validar_chave_nfe(_gerar_chave_nfe_valida(cnpj="11222333000182")))
+
+    def test_extrair_dados_nfe_xlsx_e_txt_em_subpasta_acentuada(self):
+        chave_ok = _gerar_chave_nfe_valida(numero="000009876")
+        with tempfile.TemporaryDirectory() as tmp:
+            pasta = (
+                Path(tmp)
+                / "Evidências_Periciais_São_Paulo_Ação_Cautelar"
+                / "Notas_Fiscais_Eletrônicas_Acentuação"
+            )
+            pasta.mkdir(parents=True, exist_ok=True)
+
+            # 1) XLSX com xl/sharedStrings.xml
+            arq_xlsx = pasta / "Planilha_Notas_Fiscais_2026.xlsx"
+            shared_xml = (
+                '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+                '<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+                f"<si><t>Chave NF-e: {chave_ok}</t></si>"
+                "</sst>"
+            )
+            with zipfile.ZipFile(arq_xlsx, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+                zf.writestr("xl/sharedStrings.xml", shared_xml.encode("utf-8"))
+
+            res_xlsx = extrair_dados_nfe(str(arq_xlsx))
+            self.assertIsNotNone(res_xlsx)
+            self.assertEqual(len(res_xlsx), 1)
+            self.assertTrue(res_xlsx[0]["valida"])
+            self.assertEqual(res_xlsx[0]["chave"], chave_ok)
+            self.assertEqual(res_xlsx[0]["numero"], "000009876")
+
+            # 2) TXT UTF-8 em subpasta acentuada
+            arq_txt = pasta / "Relatório_DANFE_Referência.txt"
+            arq_txt.write_text(f"Documento fiscal: {chave_ok}\n", encoding="utf-8")
+            res_txt = extrair_dados_nfe(str(arq_txt))
+            self.assertIsNotNone(res_txt)
+            self.assertTrue(res_txt[0]["valida"])
+            self.assertEqual(res_txt[0]["chave"], chave_ok)
+
+            # 3) TXT vazio (exercita o fallback de leitura com errors='replace')
+            arq_vazio = pasta / "Vazio_Acentuação.txt"
+            arq_vazio.write_bytes(b"")
+            self.assertIsNone(extrair_dados_nfe(str(arq_vazio)))
+
+
+if __name__ == "__main__":
+    unittest.main()
