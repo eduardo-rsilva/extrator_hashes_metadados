@@ -1,0 +1,415 @@
+# -*- coding: utf-8 -*-
+import argparse
+import ctypes
+from ctypes import wintypes
+import json
+import os
+import subprocess
+import sys
+import time
+import zlib
+
+from ..caminhos import is_running_compiled, obter_caminho_exe, obter_entrypoint_script
+from ..constantes import INTERVALO_ATUALIZACAO_BARRA_PREVISAO_PROGRESSO_TOTAL
+from ..forense.hashing import finalize_hashes, init_hash_objects, parse_algos_csv
+from .win32_raw import (
+    CloseHandle,
+    ReadFile,
+    device_get_length_bytes,
+    is_device_cdrom,
+    is_elevated,
+    open_device_readonly,
+    release_raw_device_lock,
+    shell32,
+    traduzir_erro_windows,
+    try_acquire_raw_device_lock,
+)
+
+
+def raw_hash_device(
+        device_path: str,
+        algos: list[str],
+        chunk_size: int,
+        progress_json_path: str | None,
+        cancel_flag_path: str | None,
+        image_out_path: str | None = None
+) -> dict:
+    if not algos:
+        raise ValueError("Nenhum algoritmo selecionado")
+
+    h = open_device_readonly(device_path)
+
+    # Prepara o arquivo de imagem de destino
+    f_img = None
+    if image_out_path:
+        os.makedirs(os.path.dirname(os.path.abspath(image_out_path)), exist_ok=True)
+        f_img = open(image_out_path, "wb")
+
+    # Prepara variáveis de resultado fora do try
+    total = 0
+    bytes_read_total = 0
+    hash_objs = {}
+
+    # Prepara variáveis de resultado fora do try
+    total = 0
+    bytes_read_total = 0
+    hash_objs = {}
+    erros_io_registrados = []
+    bytes_zerados_total = 0
+
+    try:
+        total = device_get_length_bytes(h)
+        hash_objs = init_hash_objects(algos)
+        buf = ctypes.create_string_buffer(chunk_size)
+
+        # Importa API do Windows para forçar avanço de ponteiro
+        SetFilePointerEx = ctypes.WinDLL("kernel32", use_last_error=True).SetFilePointerEx
+        SetFilePointerEx.argtypes = [wintypes.HANDLE, ctypes.c_longlong, ctypes.POINTER(ctypes.c_longlong),
+                                     wintypes.DWORD]
+        SetFilePointerEx.restype = wintypes.BOOL
+
+        last_progress_write = 0.0
+        last_cancel_check = 0.0  # <--- variável para controle de tempo
+
+        while bytes_read_total < total:
+            now = time.time()
+
+            # --- VERIFICAÇÃO DE CANCELAMENTO OTIMIZADA ---
+            # Checa o disco no máximo 2 vezes por segundo (a cada 0.5s),
+            # em vez de checar a cada chunk de 1MB lido
+            if cancel_flag_path and (now - last_cancel_check) >= 0.5:
+                last_cancel_check = now
+                if os.path.exists(cancel_flag_path):
+                    return {
+                        "bytes_total": total,
+                        "bytes_read": bytes_read_total,
+                        "hashes": {},
+                        "cancelado": True
+                    }
+
+            to_read = chunk_size
+
+            remaining = total - bytes_read_total
+            if remaining < to_read:
+                to_read = int(remaining)
+
+            br = wintypes.DWORD(0)
+
+            # ========================================================================
+            # CHAVE DE DESENVOLVEDOR: MODO DE SIMULAÇÃO DE DANO FÍSICO (BAD BLOCKS)
+            # Mude para True para testar a rotina de Zero-padding e Granularidade.
+            # Mude para False para extrações reais (uso em produção).
+            # ========================================================================
+            MODO_SIMULACAO_BAD_BLOCKS = False
+
+            OFFSETS_SIMULADOS = [
+                10 * 1024 * 1024,  # 10 MB
+                50 * 1024 * 1024,  # 50 MB
+                100 * 1024 * 1024,  # 100 MB
+                250 * 1024 * 1024  # 250 MB
+            ]
+
+            # --- SIMULAÇÃO NÍVEL MACRO (BLOCO GRANDE) ---
+            simular_erro = False
+            if MODO_SIMULACAO_BAD_BLOCKS:
+                for offset in OFFSETS_SIMULADOS:
+                    # Verifica se a leitura atual passa por cima de algum dos offsets defeituosos
+                    if offset <= bytes_read_total < (offset + to_read):
+                        simular_erro = True
+                        break
+
+            if simular_erro:
+                ok = False
+                # Força o Windows a registar o erro 23 (Erro de CRC / Bad Block)
+                ctypes.windll.kernel32.SetLastError(23)
+            else:
+                # Se não esbarrou em nenhum erro simulado (ou se a simulação estiver desligada), faz a leitura real
+                ok = ReadFile(h, buf, to_read, ctypes.byref(br), None)
+            # ========================================================================
+
+            if not ok:
+                err = ctypes.get_last_error()
+                msg_base = traduzir_erro_windows(err, "Falha de I/O")
+
+                # =========================================================
+                # INÍCIO DA GRANULARIDADE DE ERRO (FALLBACK DE LEITURA)
+                # =========================================================
+                # O chunk grande falhou. Vamos tentar ler de 512 em 512 bytes
+                # para salvar os dados bons ao redor do bad block.
+                TAMANHO_SETOR = 512
+                quantidade_setores = to_read // TAMANHO_SETOR
+
+                buf_setor = ctypes.create_string_buffer(TAMANHO_SETOR)
+
+                for i in range(quantidade_setores):
+                    offset_atual_setor = bytes_read_total + (i * TAMANHO_SETOR)
+                    br_setor = wintypes.DWORD(0)
+
+                    # Força o ponteiro para o setor atual
+                    SetFilePointerEx(h, ctypes.c_longlong(offset_atual_setor), None, 0)
+
+                    # --- SIMULAÇÃO NÍVEL MICROSCÓPICO (SETOR DE 512 BYTES) ---
+                    simular_erro_setor = False
+
+                    if MODO_SIMULACAO_BAD_BLOCKS:
+                        # Usa a mesma lista de offsets criada acima
+                        for offset_sim in OFFSETS_SIMULADOS:
+                            # Se o setor atual for exatamente o setor onde o erro foi plantado
+                            if offset_sim <= offset_atual_setor < (offset_sim + TAMANHO_SETOR):
+                                simular_erro_setor = True
+                                break
+
+                    if simular_erro_setor:
+                        ok_setor = False  # Mente que a leitura do setor falhou
+                    else:
+                        # Leitura real para setores saudáveis
+                        ok_setor = ReadFile(h, buf_setor, TAMANHO_SETOR, ctypes.byref(br_setor), None)
+                    # =========================================================
+
+                    if ok_setor and br_setor.value == TAMANHO_SETOR:
+                        # Sucesso! O setor está saudável.
+                        data_setor = buf_setor.raw[:TAMANHO_SETOR]
+                    else:
+                        # O dano físico está exatamente neste setor (Real ou Simulado).
+                        data_setor = b'\x00' * TAMANHO_SETOR
+                        bytes_zerados_total += TAMANHO_SETOR
+                        erros_io_registrados.append(f"Bad block isolado no offset {offset_atual_setor}: {msg_base}")
+
+                    # Grava na imagem forense (se houver)
+                    if f_img:
+                        f_img.write(data_setor)
+
+                    # Atualiza os hashes
+                    for algo, obj in hash_objs.items():
+                        if algo == "CRC32":
+                            hash_objs["CRC32"] = zlib.crc32(data_setor, hash_objs["CRC32"])
+                        else:
+                            obj.update(data_setor)
+
+                # Após processar o chunk problemático setor por setor,
+                # avança o contador principal e pula para a próxima iteração do loop geral
+                bytes_read_total += to_read
+                continue
+                # =========================================================
+                # FIM DA GRANULARIDADE DE ERRO
+                # =========================================================
+            else:
+                n = int(br.value)
+                if n <= 0:
+                    break
+                data = buf.raw[:n]
+
+            # --- SALVA O BLOCO NA IMAGEM FORENSE ---
+            if f_img:
+                f_img.write(data)
+            # ---------------------------------------------
+
+            for algo, obj in hash_objs.items():
+                if algo == "CRC32":
+                    hash_objs["CRC32"] = zlib.crc32(data, hash_objs["CRC32"])
+                else:
+                    obj.update(data)
+
+            bytes_read_total += n
+
+            now = time.time()
+            if progress_json_path and (now - last_progress_write) >= INTERVALO_ATUALIZACAO_BARRA_PREVISAO_PROGRESSO_TOTAL:
+                pct = int((bytes_read_total / total) * 100) if total else 0
+                tmp = {
+                    "device": device_path,
+                    "bytes_total": total,
+                    "bytes_read": bytes_read_total,
+                    "percent": pct,
+                    "ts": now,
+                }
+                try:
+                    os.makedirs(os.path.dirname(progress_json_path), exist_ok=True)
+                    with open(progress_json_path, "w", encoding="utf-8") as f:
+                        json.dump(tmp, f, ensure_ascii=False)
+                except Exception:
+                    pass
+                last_progress_write = now
+
+        # Retorno normal (com ou sem zero-padding aplicado)
+        return {
+            "device": device_path,
+            "bytes_total": total,
+            "bytes_read": bytes_read_total,
+            "hashes": finalize_hashes(hash_objs),
+            "cancelado": False,
+            "erros_io": erros_io_registrados,
+            "bytes_zerados": bytes_zerados_total
+        }
+
+    finally:
+        # O finally sempre rodará, fechando a alça do disco, não importa como saiu.
+        CloseHandle(h)
+        if f_img:
+            f_img.close()  # Garante que o arquivo da imagem seja fechado.
+
+
+def _build_runas_command_args(params_list: list[str]) -> str:
+    """
+    Constrói a string de argumentos para o ShellExecuteW no Windows.
+    Garante o quoting correto de caminhos com espaços e previne a quebra
+    do comando por barras invertidas no final de diretórios.
+    """
+    args = []
+
+    for item in params_list:
+        # Garante a conversão caso a lista contenha objetos pathlib.Path
+        param = str(item)
+
+        # Parâmetros vazios devem ser passados explicitamente como strings vazias
+        if not param:
+            args.append('""')
+            continue
+
+        # Se houver espaços, tabulações ou aspas, precisamos de tratamento especial
+        if ' ' in param or '\t' in param or '"' in param:
+            # 1. Escapa aspas duplas internas já existentes
+            param_escaped = param.replace('"', '\\"')
+
+            # 2. CORREÇÃO CRUCIAL PARA O WINDOWS:
+            # Se a string terminar com barra invertida, duplicamos a barra final.
+            # Isso impede que a barra escape a aspa dupla de fechamento.
+            if param_escaped.endswith('\\'):
+                param_escaped += '\\'
+
+            args.append(f'"{param_escaped}"')
+        else:
+            args.append(param)
+
+    return " ".join(args)
+
+
+def relancar_elevado(params_list: list[str]) -> int:
+    # Retorna o código rc inteiro, em vez de um booleano (rc > 32)
+    if is_running_compiled():
+        exe = obter_caminho_exe()
+        args = _build_runas_command_args(params_list)
+    else:
+        exe = os.path.abspath(sys.executable)
+        script = obter_entrypoint_script()
+        args = _build_runas_command_args([script] + params_list)
+
+    rc = shell32.ShellExecuteW(None, "runas", exe, args, None, 1)
+    return rc  # Vai retornar >32 se sucesso, ou o código de erro
+
+
+def run_raw_helper_elevated(
+        device_path: str,
+        algos: list[str],
+        chunk_size: int,
+        out_json_path: str,
+        progress_json_path: str,
+        cancel_flag_path: str,
+        image_out_path: str = ""
+) -> int:
+    params = [
+        "--raw-hash",
+        "--device", device_path,
+        "--algos", ",".join(algos),
+        "--chunk", str(int(chunk_size)),
+        "--out-json", out_json_path,
+        "--progress-json", progress_json_path,
+        "--cancel-flag", cancel_flag_path,
+    ]
+    if image_out_path:
+        params.extend(["--image-out", image_out_path])
+
+    if is_elevated():
+        if is_running_compiled():
+            exe = obter_caminho_exe()
+            cmd = [exe] + params
+        else:
+            exe = os.path.abspath(sys.executable)
+            script = obter_entrypoint_script()
+            cmd = [exe, script] + params
+
+        creationflags = 0
+        if os.name == 'nt':
+            creationflags = 0x08000000  # CREATE_NO_WINDOW
+
+        subprocess.Popen(cmd, creationflags=creationflags)
+        return 42 # Qualquer número > 32 significa sucesso
+
+    return relancar_elevado(params)
+
+
+def cli_raw_mode_main(argv=None) -> int:
+    parser = argparse.ArgumentParser(add_help=False)
+    parser.add_argument("--raw-hash", action="store_true")
+    parser.add_argument("--device", default="")
+    parser.add_argument("--algos", default="SHA-256,SHA-512")
+    parser.add_argument("--chunk", type=int, default=1024 * 1024)
+    parser.add_argument("--out-json", default="")
+    parser.add_argument("--progress-json", default="")
+    parser.add_argument("--cancel-flag", default="")
+    parser.add_argument("--image-out", default="")
+    args, _ = parser.parse_known_args(argv)
+
+    if not args.raw_hash:
+        return 0
+
+    # Este caminho precisa rodar elevado para abrir PhysicalDrive/volume raw
+    if os.name != "nt":
+        raise SystemExit("RAW só é suportado no Windows")
+
+    algos = parse_algos_csv(args.algos)
+    out_path = args.out_json.strip()
+    prog_path = args.progress_json.strip() or None
+    cancel_path = args.cancel_flag.strip() or None
+
+    if not out_path:
+        raise SystemExit("Parâmetro --out-json é obrigatório")
+
+    img_out = args.image_out.strip() or None
+
+    # VALIDAÇÃO DE SEGURANÇA: Aborta a operação se o escopo exigido for hardware (PhysicalDrive) em mídia óptica
+    is_hardware_scope = args.device.upper().startswith("\\\\.\\PHYSICALDRIVE")
+    if is_hardware_scope and is_device_cdrom(args.device):
+        payload = {"ok": False,
+                   "error": "OPERAÇÃO ABORTADA: A extração física de hardware não é suportada nativamente em mídias ópticas (CD/DVD). O acesso deve ser feito pelo volume lógico."}
+        os.makedirs(os.path.dirname(out_path), exist_ok=True)
+        with open(out_path, "w", encoding="utf-8") as f:
+            json.dump(payload, f, ensure_ascii=False, indent=2)
+        return 0
+
+    lock_f = None
+    try:
+        lock_f, lock_path = try_acquire_raw_device_lock(args.device)
+        if lock_f is None:
+            payload = {
+                "ok": False,
+                "error": f"JÁ EXISTE AQUISIÇÃO RAW EM ANDAMENTO PARA ESTE DRIVE: {args.device}"
+            }
+            os.makedirs(os.path.dirname(out_path), exist_ok=True)
+            with open(out_path, "w", encoding="utf-8") as f:
+                json.dump(payload, f, ensure_ascii=False, indent=2)
+            return 0
+
+        res = raw_hash_device(
+            device_path=args.device,
+            algos=algos,
+            chunk_size=max(4096, int(args.chunk)),
+            progress_json_path=prog_path,
+            cancel_flag_path=cancel_path,
+            image_out_path=img_out
+        )
+        if res.get("cancelado"):
+            payload = {"ok": False, "error": "OPERAÇÃO CANCELADA PELO USUÁRIO"}
+        else:
+            payload = {"ok": True, "result": res}
+    except Exception as e:
+        payload = {"ok": False, "error": repr(e)}
+
+    finally:
+        if lock_f:
+            release_raw_device_lock(lock_f)
+
+    os.makedirs(os.path.dirname(out_path), exist_ok=True)
+    with open(out_path, "w", encoding="utf-8") as f:
+        json.dump(payload, f, ensure_ascii=False, indent=2)
+
+    return 0

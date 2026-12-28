@@ -230,941 +230,66 @@ from extrator.validacao.nfe import (
     validar_cnpj,
 )
 
+from extrator.aquisicao.win32_raw import (
+    kernel32,
+    shell32,
+    INVALID_HANDLE_VALUE,
+    GENERIC_READ,
+    FILE_SHARE_READ,
+    FILE_SHARE_WRITE,
+    OPEN_EXISTING,
+    FILE_ATTRIBUTE_NORMAL,
+    DRIVE_UNKNOWN,
+    DRIVE_NO_ROOT_DIR,
+    DRIVE_REMOVABLE,
+    DRIVE_FIXED,
+    DRIVE_REMOTE,
+    DRIVE_CDROM,
+    DRIVE_RAMDISK,
+    FILE_DEVICE_DISK,
+    FILE_DEVICE_VOLUME,
+    METHOD_BUFFERED,
+    FILE_ANY_ACCESS,
+    IOCTL_DISK_GET_LENGTH_INFO,
+    IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS,
+    GET_LENGTH_INFORMATION,
+    DISK_EXTENT,
+    VOLUME_DISK_EXTENTS,
+    CreateFileW,
+    ReadFile,
+    CloseHandle,
+    DeviceIoControl,
+    GetDriveTypeW,
+    is_elevated,
+    traduzir_erro_windows,
+    open_device_readonly,
+    device_get_length_bytes,
+    volume_to_physical_drives,
+    normalize_drive_root,
+    drive_root_to_volume_device,
+    get_drive_type,
+    is_device_cdrom,
+    _raw_lock_key_from_device,
+    try_acquire_raw_device_lock,
+    release_raw_device_lock,
+)
+from extrator.aquisicao.raw_engine import (
+    raw_hash_device,
+    _build_runas_command_args,
+    relancar_elevado,
+    run_raw_helper_elevated,
+    cli_raw_mode_main,
+)
+from extrator.aquisicao.ewf_engine import (
+    verificar_integridade_automatica,
+    executar_aquisicao_e01_ewf,
+)
+from extrator.aquisicao.write_blocker import (
+    verificar_status_wb,
+    definir_write_blocker_registro,
+)
+
 import mimetypes
-
-
-###################### BLOCO PARA GERAÇÃO DE HASH BIT A BIT DE UNIDADES (INÍCIO) ##########################
-kernel32 = ctypes.windll.kernel32
-shell32 = ctypes.windll.shell32
-
-INVALID_HANDLE_VALUE = wintypes.HANDLE(-1).value
-
-GENERIC_READ = 0x80000000
-FILE_SHARE_READ = 0x00000001
-FILE_SHARE_WRITE = 0x00000002
-OPEN_EXISTING = 3
-FILE_ATTRIBUTE_NORMAL = 0x00000080
-
-DRIVE_UNKNOWN = 0
-DRIVE_NO_ROOT_DIR = 1
-DRIVE_REMOVABLE = 2
-DRIVE_FIXED = 3
-DRIVE_REMOTE = 4
-DRIVE_CDROM = 5
-DRIVE_RAMDISK = 6
-
-def _ctl_code(device_type, function, method, access):
-    return (device_type << 16) | (access << 14) | (function << 2) | method
-
-FILE_DEVICE_DISK = 0x00000007
-FILE_DEVICE_VOLUME = 0x00000056
-METHOD_BUFFERED = 0
-FILE_ANY_ACCESS = 0
-
-IOCTL_DISK_GET_LENGTH_INFO = 0x0007405C
-IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS = _ctl_code(FILE_DEVICE_VOLUME, 0, METHOD_BUFFERED, FILE_ANY_ACCESS)
-
-class GET_LENGTH_INFORMATION(ctypes.Structure):
-    _fields_ = [("Length", ctypes.c_ulonglong)]  # c_ulonglong (64 bits) em vez de LARGE_INTEGER evita bugs de alinhamento no ctypes
-
-class DISK_EXTENT(ctypes.Structure):
-    _fields_ = [
-        ("DiskNumber", wintypes.DWORD),
-        ("StartingOffset", ctypes.c_ulonglong),
-        ("ExtentLength", ctypes.c_ulonglong),
-    ]
-
-class VOLUME_DISK_EXTENTS(ctypes.Structure):
-    _fields_ = [
-        ("NumberOfDiskExtents", wintypes.DWORD),
-        ("Extents", DISK_EXTENT * 1),  # placeholder; vamos ler buffer bruto
-    ]
-
-# Use ctypes.WinDLL com use_last_error=True para capturar falhas reais
-kernel32_le = ctypes.WinDLL("kernel32", use_last_error=True)
-
-CreateFileW = kernel32_le.CreateFileW
-CreateFileW.argtypes = [
-    wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD,
-    wintypes.LPVOID, wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE
-]
-CreateFileW.restype = wintypes.HANDLE
-
-ReadFile = kernel32_le.ReadFile
-ReadFile.argtypes = [wintypes.HANDLE, wintypes.LPVOID, wintypes.DWORD, ctypes.POINTER(wintypes.DWORD), wintypes.LPVOID]
-ReadFile.restype = wintypes.BOOL
-
-CloseHandle = kernel32_le.CloseHandle
-CloseHandle.argtypes = [wintypes.HANDLE]
-CloseHandle.restype = wintypes.BOOL
-
-DeviceIoControl = kernel32_le.DeviceIoControl
-DeviceIoControl.argtypes = [
-    wintypes.HANDLE, wintypes.DWORD,
-    wintypes.LPVOID, wintypes.DWORD,
-    wintypes.LPVOID, wintypes.DWORD,
-    ctypes.POINTER(wintypes.DWORD), wintypes.LPVOID
-]
-DeviceIoControl.restype = wintypes.BOOL
-
-GetDriveTypeW = kernel32_le.GetDriveTypeW
-GetDriveTypeW.argtypes = [wintypes.LPCWSTR]
-GetDriveTypeW.restype = wintypes.UINT
-
-def is_elevated() -> bool:
-    try:
-        # Forma muito mais simples e confiável para .exe
-        return ctypes.windll.shell32.IsUserAnAdmin() != 0
-    except Exception:
-        return False
-
-def traduzir_erro_windows(err_code: int, operacao: str) -> str:
-    """Traduz códigos de erro obscuros do Windows para termos forenses claros."""
-    erros = {
-        1: "Função Inválida: O dispositivo ou sistema de arquivos não suporta esta operação de baixo nível (Pode ser uma unidade de rede ou RAM Disk).",
-        2: "Arquivo/Caminho Não Encontrado: O dispositivo físico não foi localizado. Ele pode ter sido ejetado ou a numeração do PhysicalDrive mudou.",
-        3: "Caminho Não Encontrado: O volume ou dispositivo não existe mais no sistema.",
-        5: "Acesso Negado: O Windows bloqueou a leitura de baixo nível. Causas comuns: Falta de elevação (UAC), disco encriptado (BitLocker) ou bloqueio ativo do Antivírus/EDR.",
-        21: "Dispositivo Não Pronto: A unidade não respondeu. Comum em leitores de cartão vazios, unidades virtuais (VHDs) não montadas ou falha lógica.",
-        23: "Erro de Dados (CRC): [FALHA DE HARDWARE] Ocorreu um Erro de Verificação Cíclica de Redundância. O disco possui setores fisicamente danificados ou corrupção severa.",
-        27: "Setor Não Encontrado: [FALHA DE HARDWARE] A agulha ou controladora não conseguiu localizar o setor físico no disco.",
-        32: "Violação de Compartilhamento: Outro processo (ou o próprio Windows) está com acesso exclusivo bloqueando a unidade.",
-        433: "Dispositivo Inexistente (NO_SUCH_DEVICE): O hardware foi removido ou desconectado abruptamente (cabo solto/ejetado) no meio da leitura de baixo nível.",
-        1117: "Erro de Dispositivo de E/S (I/O): [FALHA CRÍTICA] O dispositivo de armazenamento falhou fisicamente ou a controladora travou durante a transferência de dados.",
-        1167: "Dispositivo Não Conectado: O pendrive/disco foi fisicamente removido no meio da operação de leitura."
-    }
-
-    descricao = erros.get(err_code, f"Erro desconhecido documentado pela Microsoft.")
-    return f"Falha na operação '{operacao}' (Código OS: {err_code}) -> {descricao}"
-
-
-def open_device_readonly(device_path: str) -> int:
-    h = CreateFileW(
-        device_path,
-        GENERIC_READ,
-        FILE_SHARE_READ | FILE_SHARE_WRITE,
-        None,
-        OPEN_EXISTING,
-        0,
-        None
-    )
-    if h == INVALID_HANDLE_VALUE:
-        err = ctypes.get_last_error()
-        msg = traduzir_erro_windows(err, "CreateFileW (Abrir Unidade)")
-        raise RuntimeError(f"Erro ao tentar acessar: {device_path}\n{msg}")
-    return h
-
-def device_get_length_bytes(handle: int) -> int:
-    out = GET_LENGTH_INFORMATION()
-    br = wintypes.DWORD(0)
-    ok = DeviceIoControl(handle, IOCTL_DISK_GET_LENGTH_INFO, None, 0, ctypes.byref(out), ctypes.sizeof(out), ctypes.byref(br), None)
-    if not ok:
-        err = ctypes.get_last_error()
-        msg = traduzir_erro_windows(err, "DeviceIoControl (Medir Tamanho)")
-        raise RuntimeError(msg)
-    return int(out.Length)
-
-# noinspection PyTypeChecker
-def volume_to_physical_drives(volume_device: str) -> list[int]:
-    h = open_device_readonly(volume_device)
-    try:
-        buf_size = 4096
-        buf = ctypes.create_string_buffer(buf_size)
-        br = wintypes.DWORD(0)
-        ok = DeviceIoControl(h, IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS, None, 0, buf, buf_size, ctypes.byref(br), None)
-        if not ok:
-            err = ctypes.get_last_error()
-            raise OSError(err, f"DeviceIoControl(IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS) falhou. Erro OS: {err}")
-
-        num = int.from_bytes(buf.raw[0:4], "little", signed=False)
-        drives = []
-        offset = 8 # Pula o DWORD e o padding para chegar no array de extents (alinhamento de 64 bits)
-        extent_size = ctypes.sizeof(DISK_EXTENT)
-        for _ in range(num):
-            ext = DISK_EXTENT.from_buffer_copy(buf.raw[offset:offset+extent_size])
-            drives.append(int(ext.DiskNumber))
-            offset += extent_size
-        return sorted(set(drives))
-    finally:
-        CloseHandle(h)
-
-
-def normalize_drive_root(drive_letter: str) -> str:
-    d = drive_letter.strip().replace("/", "\\")
-    if len(d) >= 2 and d[1] == ":":
-        return d[0].upper() + ":\\"
-    raise ValueError("Drive inválido (use tipo E: ou E:\\)")
-
-def drive_root_to_volume_device(drive_root: str) -> str:
-    # "E:\\" -> "\\\\.\\E:"
-    return r"\\.\{}".format(drive_root[0].upper() + ":")
-
-def get_drive_type(drive_root: str) -> int:
-    return int(GetDriveTypeW(wintypes.LPCWSTR(drive_root)))
-
-def is_device_cdrom(device_path: str) -> bool:
-    """Detecta de forma robusta se a unidade/caminho selecionado pertence a um CD/DVD (Mídia Óptica)."""
-    s = device_path.strip().upper()
-    # 1. Checa se o caminho contém uma letra de volume (Ex: \\.\E: ou E:\) e valida com a API
-    match = re.search(r'([A-Z]):', s)
-    if match:
-        letra = match.group(1)
-        return get_drive_type(f"{letra}:\\") == DRIVE_CDROM
-    # 2. Fallback para nomes de dispositivos físicos ópticos nativos do Windows
-    if s.startswith("\\\\.\\CDROM"):
-        return True
-    return False
-
-def raw_hash_device(
-        device_path: str,
-        algos: list[str],
-        chunk_size: int,
-        progress_json_path: str | None,
-        cancel_flag_path: str | None,
-        image_out_path: str | None = None
-) -> dict:
-    if not algos:
-        raise ValueError("Nenhum algoritmo selecionado")
-
-    h = open_device_readonly(device_path)
-
-    # Prepara o arquivo de imagem de destino
-    f_img = None
-    if image_out_path:
-        os.makedirs(os.path.dirname(os.path.abspath(image_out_path)), exist_ok=True)
-        f_img = open(image_out_path, "wb")
-
-    # Prepara variáveis de resultado fora do try
-    total = 0
-    bytes_read_total = 0
-    hash_objs = {}
-
-    # Prepara variáveis de resultado fora do try
-    total = 0
-    bytes_read_total = 0
-    hash_objs = {}
-    erros_io_registrados = []
-    bytes_zerados_total = 0
-
-    try:
-        total = device_get_length_bytes(h)
-        hash_objs = init_hash_objects(algos)
-        buf = ctypes.create_string_buffer(chunk_size)
-
-        # Importa API do Windows para forçar avanço de ponteiro
-        SetFilePointerEx = ctypes.WinDLL("kernel32", use_last_error=True).SetFilePointerEx
-        SetFilePointerEx.argtypes = [wintypes.HANDLE, ctypes.c_longlong, ctypes.POINTER(ctypes.c_longlong),
-                                     wintypes.DWORD]
-        SetFilePointerEx.restype = wintypes.BOOL
-
-        last_progress_write = 0.0
-        last_cancel_check = 0.0  # <--- variável para controle de tempo
-
-        while bytes_read_total < total:
-            now = time.time()
-
-            # --- VERIFICAÇÃO DE CANCELAMENTO OTIMIZADA ---
-            # Checa o disco no máximo 2 vezes por segundo (a cada 0.5s),
-            # em vez de checar a cada chunk de 1MB lido
-            if cancel_flag_path and (now - last_cancel_check) >= 0.5:
-                last_cancel_check = now
-                if os.path.exists(cancel_flag_path):
-                    return {
-                        "bytes_total": total,
-                        "bytes_read": bytes_read_total,
-                        "hashes": {},
-                        "cancelado": True
-                    }
-
-            to_read = chunk_size
-
-            remaining = total - bytes_read_total
-            if remaining < to_read:
-                to_read = int(remaining)
-
-            br = wintypes.DWORD(0)
-
-            # ========================================================================
-            # CHAVE DE DESENVOLVEDOR: MODO DE SIMULAÇÃO DE DANO FÍSICO (BAD BLOCKS)
-            # Mude para True para testar a rotina de Zero-padding e Granularidade.
-            # Mude para False para extrações reais (uso em produção).
-            # ========================================================================
-            MODO_SIMULACAO_BAD_BLOCKS = False
-
-            OFFSETS_SIMULADOS = [
-                10 * 1024 * 1024,  # 10 MB
-                50 * 1024 * 1024,  # 50 MB
-                100 * 1024 * 1024,  # 100 MB
-                250 * 1024 * 1024  # 250 MB
-            ]
-
-            # --- SIMULAÇÃO NÍVEL MACRO (BLOCO GRANDE) ---
-            simular_erro = False
-            if MODO_SIMULACAO_BAD_BLOCKS:
-                for offset in OFFSETS_SIMULADOS:
-                    # Verifica se a leitura atual passa por cima de algum dos offsets defeituosos
-                    if offset <= bytes_read_total < (offset + to_read):
-                        simular_erro = True
-                        break
-
-            if simular_erro:
-                ok = False
-                # Força o Windows a registar o erro 23 (Erro de CRC / Bad Block)
-                ctypes.windll.kernel32.SetLastError(23)
-            else:
-                # Se não esbarrou em nenhum erro simulado (ou se a simulação estiver desligada), faz a leitura real
-                ok = ReadFile(h, buf, to_read, ctypes.byref(br), None)
-            # ========================================================================
-
-            if not ok:
-                err = ctypes.get_last_error()
-                msg_base = traduzir_erro_windows(err, "Falha de I/O")
-
-                # =========================================================
-                # INÍCIO DA GRANULARIDADE DE ERRO (FALLBACK DE LEITURA)
-                # =========================================================
-                # O chunk grande falhou. Vamos tentar ler de 512 em 512 bytes
-                # para salvar os dados bons ao redor do bad block.
-                TAMANHO_SETOR = 512
-                quantidade_setores = to_read // TAMANHO_SETOR
-
-                buf_setor = ctypes.create_string_buffer(TAMANHO_SETOR)
-
-                for i in range(quantidade_setores):
-                    offset_atual_setor = bytes_read_total + (i * TAMANHO_SETOR)
-                    br_setor = wintypes.DWORD(0)
-
-                    # Força o ponteiro para o setor atual
-                    SetFilePointerEx(h, ctypes.c_longlong(offset_atual_setor), None, 0)
-
-                    # --- SIMULAÇÃO NÍVEL MICROSCÓPICO (SETOR DE 512 BYTES) ---
-                    simular_erro_setor = False
-
-                    if MODO_SIMULACAO_BAD_BLOCKS:
-                        # Usa a mesma lista de offsets criada acima
-                        for offset_sim in OFFSETS_SIMULADOS:
-                            # Se o setor atual for exatamente o setor onde o erro foi plantado
-                            if offset_sim <= offset_atual_setor < (offset_sim + TAMANHO_SETOR):
-                                simular_erro_setor = True
-                                break
-
-                    if simular_erro_setor:
-                        ok_setor = False  # Mente que a leitura do setor falhou
-                    else:
-                        # Leitura real para setores saudáveis
-                        ok_setor = ReadFile(h, buf_setor, TAMANHO_SETOR, ctypes.byref(br_setor), None)
-                    # =========================================================
-
-                    if ok_setor and br_setor.value == TAMANHO_SETOR:
-                        # Sucesso! O setor está saudável.
-                        data_setor = buf_setor.raw[:TAMANHO_SETOR]
-                    else:
-                        # O dano físico está exatamente neste setor (Real ou Simulado).
-                        data_setor = b'\x00' * TAMANHO_SETOR
-                        bytes_zerados_total += TAMANHO_SETOR
-                        erros_io_registrados.append(f"Bad block isolado no offset {offset_atual_setor}: {msg_base}")
-
-                    # Grava na imagem forense (se houver)
-                    if f_img:
-                        f_img.write(data_setor)
-
-                    # Atualiza os hashes
-                    for algo, obj in hash_objs.items():
-                        if algo == "CRC32":
-                            hash_objs["CRC32"] = zlib.crc32(data_setor, hash_objs["CRC32"])
-                        else:
-                            obj.update(data_setor)
-
-                # Após processar o chunk problemático setor por setor,
-                # avança o contador principal e pula para a próxima iteração do loop geral
-                bytes_read_total += to_read
-                continue
-                # =========================================================
-                # FIM DA GRANULARIDADE DE ERRO
-                # =========================================================
-            else:
-                n = int(br.value)
-                if n <= 0:
-                    break
-                data = buf.raw[:n]
-
-            # --- SALVA O BLOCO NA IMAGEM FORENSE ---
-            if f_img:
-                f_img.write(data)
-            # ---------------------------------------------
-
-            for algo, obj in hash_objs.items():
-                if algo == "CRC32":
-                    hash_objs["CRC32"] = zlib.crc32(data, hash_objs["CRC32"])
-                else:
-                    obj.update(data)
-
-            bytes_read_total += n
-
-            now = time.time()
-            if progress_json_path and (now - last_progress_write) >= INTERVALO_ATUALIZACAO_BARRA_PREVISAO_PROGRESSO_TOTAL:
-                pct = int((bytes_read_total / total) * 100) if total else 0
-                tmp = {
-                    "device": device_path,
-                    "bytes_total": total,
-                    "bytes_read": bytes_read_total,
-                    "percent": pct,
-                    "ts": now,
-                }
-                try:
-                    os.makedirs(os.path.dirname(progress_json_path), exist_ok=True)
-                    with open(progress_json_path, "w", encoding="utf-8") as f:
-                        json.dump(tmp, f, ensure_ascii=False)
-                except Exception:
-                    pass
-                last_progress_write = now
-
-        # Retorno normal (com ou sem zero-padding aplicado)
-        return {
-            "device": device_path,
-            "bytes_total": total,
-            "bytes_read": bytes_read_total,
-            "hashes": finalize_hashes(hash_objs),
-            "cancelado": False,
-            "erros_io": erros_io_registrados,
-            "bytes_zerados": bytes_zerados_total
-        }
-
-    finally:
-        # O finally sempre rodará, fechando a alça do disco, não importa como saiu.
-        CloseHandle(h)
-        if f_img:
-            f_img.close()  # Garante que o arquivo da imagem seja fechado.
-
-def _raw_lock_key_from_device(device_path: str) -> list[str]:
-    """Descobre os discos físicos reais associados ao caminho selecionado."""
-    s = (device_path or "").upper().strip()
-
-    # 1. Se já for um disco físico (ex: \\.\PhysicalDrive0)
-    if s.startswith("\\\\.\\PHYSICALDRIVE"):
-        n = "".join(ch for ch in s.split("PHYSICALDRIVE", 1)[1] if ch.isdigit())
-        if n:
-            return [f"PD_{n}"]
-
-    # 2. Se for um volume lógico (ex: \\.\C:)
-    elif s.startswith("\\\\.\\") and len(s) >= 6 and s[5] == ":":
-        try:
-            # Usa sua função nativa para descobrir de qual disco físico esse volume faz parte
-            drives = volume_to_physical_drives(device_path)
-            if drives:
-                # Se o volume for um RAID, pode estar em mais de um disco, retorna todos
-                return [f"PD_{d}" for d in drives]
-        except Exception:
-            pass
-
-    # 3. Fallback (unidades de rede mapeadas, pendrives não identificáveis, etc)
-    safe = "".join(ch if ch.isalnum() else "_" for ch in s)
-    return [f"DEV_{safe[:40]}"]
-
-
-def try_acquire_raw_device_lock(device_path: str):
-    """Tenta travar todos os discos físicos base associados à unidade requerida."""
-    keys = _raw_lock_key_from_device(device_path)
-    acquired_files = []
-
-    for key in keys:
-        lock_path = os.path.join(tempfile.gettempdir(), f"ERS_IC_NIC_RAW_LOCK_{key}.lock")
-        try:
-            f = open(lock_path, "a+b")
-            f.seek(0)
-            msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)  # Falha imediato se ocupado
-            acquired_files.append(f)
-        except OSError:
-            # Se falhou ao travar este disco, SOLTA todos os outros que já tinha conseguido antes de negar
-            release_raw_device_lock(acquired_files)
-            return None, lock_path
-
-    return acquired_files, "locked"
-
-
-def release_raw_device_lock(files_list):
-    """Libera todos os locks adquiridos."""
-    if not files_list:
-        return
-
-    # Garante que funciona caso passe um único arquivo ou uma lista
-    if not isinstance(files_list, list):
-        files_list = [files_list]
-
-    for f in files_list:
-        try:
-            f.seek(0)
-            msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
-        except Exception:
-            pass
-        try:
-            f.close()
-        except Exception:
-            pass
-
-
-def _build_runas_command_args(params_list: list[str]) -> str:
-    """
-    Constrói a string de argumentos para o ShellExecuteW no Windows.
-    Garante o quoting correto de caminhos com espaços e previne a quebra
-    do comando por barras invertidas no final de diretórios.
-    """
-    args = []
-
-    for item in params_list:
-        # Garante a conversão caso a lista contenha objetos pathlib.Path
-        param = str(item)
-
-        # Parâmetros vazios devem ser passados explicitamente como strings vazias
-        if not param:
-            args.append('""')
-            continue
-
-        # Se houver espaços, tabulações ou aspas, precisamos de tratamento especial
-        if ' ' in param or '\t' in param or '"' in param:
-            # 1. Escapa aspas duplas internas já existentes
-            param_escaped = param.replace('"', '\\"')
-
-            # 2. CORREÇÃO CRUCIAL PARA O WINDOWS:
-            # Se a string terminar com barra invertida, duplicamos a barra final.
-            # Isso impede que a barra escape a aspa dupla de fechamento.
-            if param_escaped.endswith('\\'):
-                param_escaped += '\\'
-
-            args.append(f'"{param_escaped}"')
-        else:
-            args.append(param)
-
-    return " ".join(args)
-
-
-def relancar_elevado(params_list: list[str]) -> int:
-    # Retorna o código rc inteiro, em vez de um booleano (rc > 32)
-    if is_running_compiled():
-        exe = obter_caminho_exe()
-        args = _build_runas_command_args(params_list)
-    else:
-        exe = os.path.abspath(sys.executable)
-        script = os.path.abspath(__file__)
-        args = _build_runas_command_args([script] + params_list)
-
-    rc = shell32.ShellExecuteW(None, "runas", exe, args, None, 1)
-    return rc  # Vai retornar >32 se sucesso, ou o código de erro
-
-
-
-def run_raw_helper_elevated(
-        device_path: str,
-        algos: list[str],
-        chunk_size: int,
-        out_json_path: str,
-        progress_json_path: str,
-        cancel_flag_path: str,
-        image_out_path: str = ""
-) -> int:
-    params = [
-        "--raw-hash",
-        "--device", device_path,
-        "--algos", ",".join(algos),
-        "--chunk", str(int(chunk_size)),
-        "--out-json", out_json_path,
-        "--progress-json", progress_json_path,
-        "--cancel-flag", cancel_flag_path,
-    ]
-    if image_out_path:
-        params.extend(["--image-out", image_out_path])
-
-    if is_elevated():
-        if is_running_compiled():
-            exe = obter_caminho_exe()
-            cmd = [exe] + params
-        else:
-            exe = os.path.abspath(sys.executable)
-            script = os.path.abspath(__file__)
-            cmd = [exe, script] + params
-
-        creationflags = 0
-        if os.name == 'nt':
-            creationflags = 0x08000000  # CREATE_NO_WINDOW
-
-        subprocess.Popen(cmd, creationflags=creationflags)
-        return 42 # Qualquer número > 32 significa sucesso
-
-    return relancar_elevado(params)
-
-
-def cli_raw_mode_main(argv=None) -> int:
-    parser = argparse.ArgumentParser(add_help=False)
-    parser.add_argument("--raw-hash", action="store_true")
-    parser.add_argument("--device", default="")
-    parser.add_argument("--algos", default="SHA-256,SHA-512")
-    parser.add_argument("--chunk", type=int, default=1024 * 1024)
-    parser.add_argument("--out-json", default="")
-    parser.add_argument("--progress-json", default="")
-    parser.add_argument("--cancel-flag", default="")
-    parser.add_argument("--image-out", default="")
-    args, _ = parser.parse_known_args(argv)
-
-    if not args.raw_hash:
-        return 0
-
-    # Este caminho precisa rodar elevado para abrir PhysicalDrive/volume raw
-    if os.name != "nt":
-        raise SystemExit("RAW só é suportado no Windows")
-
-    algos = parse_algos_csv(args.algos)
-    out_path = args.out_json.strip()
-    prog_path = args.progress_json.strip() or None
-    cancel_path = args.cancel_flag.strip() or None
-
-    if not out_path:
-        raise SystemExit("Parâmetro --out-json é obrigatório")
-
-    img_out = args.image_out.strip() or None
-
-    # VALIDAÇÃO DE SEGURANÇA: Aborta a operação se o escopo exigido for hardware (PhysicalDrive) em mídia óptica
-    is_hardware_scope = args.device.upper().startswith("\\\\.\\PHYSICALDRIVE")
-    if is_hardware_scope and is_device_cdrom(args.device):
-        payload = {"ok": False,
-                   "error": "OPERAÇÃO ABORTADA: A extração física de hardware não é suportada nativamente em mídias ópticas (CD/DVD). O acesso deve ser feito pelo volume lógico."}
-        os.makedirs(os.path.dirname(out_path), exist_ok=True)
-        with open(out_path, "w", encoding="utf-8") as f:
-            json.dump(payload, f, ensure_ascii=False, indent=2)
-        return 0
-
-    lock_f = None
-    try:
-        lock_f, lock_path = try_acquire_raw_device_lock(args.device)
-        if lock_f is None:
-            payload = {
-                "ok": False,
-                "error": f"JÁ EXISTE AQUISIÇÃO RAW EM ANDAMENTO PARA ESTE DRIVE: {args.device}"
-            }
-            os.makedirs(os.path.dirname(out_path), exist_ok=True)
-            with open(out_path, "w", encoding="utf-8") as f:
-                json.dump(payload, f, ensure_ascii=False, indent=2)
-            return 0
-
-        res = raw_hash_device(
-            device_path=args.device,
-            algos=algos,
-            chunk_size=max(4096, int(args.chunk)),
-            progress_json_path=prog_path,
-            cancel_flag_path=cancel_path,
-            image_out_path=img_out
-        )
-        if res.get("cancelado"):
-            payload = {"ok": False, "error": "OPERAÇÃO CANCELADA PELO USUÁRIO"}
-        else:
-            payload = {"ok": True, "result": res}
-    except Exception as e:
-        payload = {"ok": False, "error": repr(e)}
-
-    finally:
-        if lock_f:
-            release_raw_device_lock(lock_f)
-
-    os.makedirs(os.path.dirname(out_path), exist_ok=True)
-    with open(out_path, "w", encoding="utf-8") as f:
-        json.dump(payload, f, ensure_ascii=False, indent=2)
-
-    return 0
-
-###################### BLOCO PARA GERAÇÃO DE HASH BIT A BIT DE UNIDADES (FIM) #############################
-
-
-def verificar_integridade_automatica(caminho_imagem_e01, hash_sha256_log):
-    """Roda o ewfverify em um terminal visível nativo e resolve o erro de UTF-16 do PowerShell."""
-    caminho_ewfverify = obter_caminho_ewfverify()
-    if not caminho_ewfverify:
-        return False, "   ⚠️ Erro: O executável 'ewfverify.exe' não foi localizado. Validação automática pulada."
-
-    caminho_ewfverify = obter_caminho_curto_dos(caminho_ewfverify)
-    caminho_limpo = obter_caminho_curto_dos(caminho_imagem_e01)
-    comando_str = f'"{caminho_ewfverify}" -d md5,sha256 "{caminho_limpo}"'
-
-    # Arquivo temporário para guardar a saída do terminal
-    caminho_log_temp = caminho_limpo + ".verify_temp.txt"
-
-    # O Tee-Object joga a saída na tela do PowerShell e salva no arquivo simultaneamente
-    comando_ps = f'& "{caminho_ewfverify}" -d md5,sha256 "{caminho_limpo}" | Tee-Object -FilePath "{caminho_log_temp}"'
-    comando = ["powershell", "-NoProfile", "-Command", comando_ps]
-
-    try:
-        # 0x00000010 = CREATE_NEW_CONSOLE (Força o Windows a abrir a janela do terminal para o perito)
-        creationflags = 0x00000010 if os.name == 'nt' else 0
-
-        processo = subprocess.Popen(comando, creationflags=creationflags)
-
-        # Pulmão da interface principal enquanto o terminal trabalha
-        while processo.poll() is None:
-            QApplication.processEvents()
-            time.sleep(0.1)
-
-        # Lê o log bruto em BYTES para remover os Null Bytes injetados pelo UTF-16 do PowerShell
-        saida_terminal = ""
-        if os.path.exists(caminho_log_temp):
-            with open(caminho_log_temp, "rb") as f:
-                raw_bytes = f.read()
-                # Essa linha mágica conserta o Clipboard do Windows e o formato da string!
-                saida_terminal = raw_bytes.replace(b'\x00', b'').decode('utf-8', errors='ignore')
-
-            # Apaga o arquivo temporário silenciosamente
-            try:
-                os.remove(caminho_log_temp)
-            except Exception:
-                pass
-
-        match = re.search(r"SHA256 hash calculated over data:\s+([a-fA-F0-9]{64})", saida_terminal, re.IGNORECASE)
-        match_md5 = re.search(r"MD5 hash calculated over data:\s+([a-fA-F0-9]{32})", saida_terminal, re.IGNORECASE)
-
-        if match:
-            hash_recalculado = match.group(1).upper()
-            hash_original = hash_sha256_log.upper()
-            md5_recalc = match_md5.group(1).upper() if match_md5 else "N/A"
-
-            if hash_recalculado == hash_original:
-                return True, f"   ✅ INTEGRIDADE CONFIRMADA MATEMATICAMENTE VIA EWFVERIFIY\n   Comando executado: {comando_str}\n   MD5 Recalculado:     {md5_recalc}\n   SHA-256 Recalculado: {hash_recalculado}"
-            else:
-                return False, f"   ❌ ALERTA CRÍTICO: QUEBRA DE INTEGRIDADE!\n   Comando: {comando_str}\n   SHA-256 Original:    {hash_original}\n   SHA-256 Recalculado: {hash_recalculado}"
-        else:
-            return False, f"   ⚠️ Erro: Não foi possível localizar a linha do SHA-256.\n\n--- SAÍDA BRUTA DO EWFVERIFY ---\n{saida_terminal}\n--------------------------------"
-
-    except Exception as e:
-        return False, f"   ⚠️ Erro crítico na execução do ewfverify: {e}"
-
-
-def executar_aquisicao_e01_ewf(device_path, caminho_destino, metadados):
-    """Executa o ewfacquire com UAC, corrigindo caminhos e mantendo a GUI fluida."""
-    caminho_ewf = obter_caminho_ewfacquire()
-    if not caminho_ewf:
-        raise FileNotFoundError("O executável 'ewfacquire.exe' não foi localizado.")
-
-    caminho_ewf = obter_caminho_curto_dos(caminho_ewf)
-    caminho_destino = obter_caminho_curto_dos(caminho_destino)
-
-    # ---> VALIDAÇÃO PREVENTIVA DE ESPAÇO (Formato E01) <---
-    # Captura o tamanho bruto da origem usando a API de baixo nível do programa
-    tamanho_origem_bytes = 0
-    try:
-        h_origem = open_device_readonly(device_path)
-        try:
-            tamanho_origem_bytes = device_get_length_bytes(h_origem)
-        finally:
-            # Garante que o handle seja fechado mesmo se der erro na leitura dos bytes
-            CloseHandle(h_origem)
-    except Exception:
-        pass
-
-    if tamanho_origem_bytes > 0:
-        try:
-            dir_destino = os.path.dirname(caminho_destino)
-            uso_destino = shutil.disk_usage(dir_destino)
-            espaco_livre = uso_destino.free
-
-            # Margem de segurança de 100 MB para logs e metadados E01
-            folga = 100 * 1024 * 1024
-            espaco_necessario = tamanho_origem_bytes + folga
-
-            if espaco_livre < espaco_necessario:
-                msg_espaco = QMessageBox()
-                msg_espaco.setWindowTitle("Aviso Forense - Espaço Insuficiente")
-                msg_espaco.setIcon(QMessageBox.Icon.Warning)
-
-                fonte = msg_espaco.font()
-                fonte.setPointSize(11)
-                msg_espaco.setFont(fonte)
-
-                msg_espaco.setText("<b>O local de destino não possui espaço livre suficiente!</b>")
-                str_origem = formatar_bytes_dinamico(tamanho_origem_bytes)
-                str_livre = formatar_bytes_dinamico(espaco_livre)
-
-                msg_espaco.setInformativeText(
-                    f"Tamanho bruto da unidade de origem: <b>{str_origem}</b><br>"
-                    f"Espaço livre disponível no destino: <b>{str_livre}</b><br><br>"
-                    "O E01 realiza compressão nativa (o que pode reduzir o tamanho final), "
-                    "no entanto, se o disco de destino encher, a extração falhará no meio e a evidência será corrompida.<br><br>"
-                    "O que deseja fazer?"
-                )
-                btn_continuar = msg_espaco.addButton("Continuar mesmo assim", QMessageBox.ButtonRole.DestructiveRole)
-                btn_cancelar = msg_espaco.addButton("Cancelar extração", QMessageBox.ButtonRole.RejectRole)
-
-                msg_espaco.exec()
-                if msg_espaco.clickedButton() == btn_cancelar:
-                    raise RuntimeError("Operação cancelada pelo usuário (Espaço insuficiente no destino).")
-        except Exception as e:
-            if "Operação cancelada" in str(e):
-                raise
-    # -----------------------------------------------------------------------
-
-    if metadados is None:
-        metadados = {}
-
-    if caminho_destino.lower().endswith('.e01'):
-        caminho_destino = caminho_destino[:-4]
-
-    # CORREÇÃO 1: Normaliza o caminho para forçar o uso exclusivo de barras invertidas (\)
-    # Isso evita o erro "\\?\D:\/" no C++ do ewfacquire
-    caminho_destino = os.path.normpath(caminho_destino)
-    caminho_ewf_norm = os.path.normpath(caminho_ewf)
-
-    # Criamos o caminho do log baseado no caminho de destino
-    caminho_log_ewf = f"{caminho_destino}.ewf.log"
-
-    def higienizar_ewf(texto, max_len):
-        """Limpa o texto para não quebrar a sintaxe da linha de comando do Windows e do ewfacquire."""
-        if not texto: return ""
-
-        # 1. Trunca o tamanho de acordo com o limite seguro passado para cada campo
-        texto = texto[:max_len]
-
-        # 2. Remove quebras de linha reais (o ewfacquire via CLI não lida bem com multiline)
-        # Substituímos por um traço para manter legibilidade
-        texto = texto.replace('\n', ' - ').replace('\r', '')
-
-        # 3. Escapa aspas duplas (para não quebrar o envelopamento do argumento)
-        texto = texto.replace('"', '\\"')
-
-        # 4. Escapa aspas simples para o PowerShell
-        texto = texto.replace("'", "''")
-
-        # 5. Previne que uma barra invertida no final engula a aspa de fechamento do Windows
-        if texto.endswith('\\'):
-            texto += '\\'
-
-        return texto
-
-    def escapar_ps(texto):
-        """Escapa aspas simples para inserção segura de caminhos de arquivo no PowerShell."""
-        return texto.replace("'", "''")
-
-    args = [
-        "-u",
-        "-c", "fast",
-        "-t", f'"{caminho_destino}"',
-        "-l", f'"{caminho_log_ewf}"',  # Ativa a gravação do log físico
-        "-d", "sha256",  # -d (Digest) adiciona o SHA-256 ao lado do MD5 padrão
-        "-w" # Preenche setores com erro de leitura com zeros (Zero-fill/wipe)
-    ]
-
-    # Define o tamanho máximo de cada fragmento (.e01, .e02) ---
-    tamanho_split = metadados.get("split", "")
-    if tamanho_split:
-        args.extend(["-S", tamanho_split])
-    # -------------------------------------------------------------------
-
-    # Distribuímos limites seguros: 1500 para descrição (que é mais longa) e 255 para campos curtos.
-    # Total máximo no pior cenário: ~2265 caracteres, muito seguro para o limite de 8191 do Windows.
-    caso = higienizar_ewf(metadados.get("caso", "").strip(), 255)
-    if caso: args.extend(["-C", f'"{caso}"'])
-
-    descricao = higienizar_ewf(metadados.get("descricao", "").strip(), 1500)
-    if descricao: args.extend(["-D", f'"{descricao}"'])
-
-    laudo = higienizar_ewf(metadados.get("laudo", "").strip(), 255)
-    if laudo: args.extend(["-E", f'"{laudo}"'])
-
-    perito = higienizar_ewf(metadados.get("perito", "").strip(), 255)
-    if perito: args.extend(["-e", f'"{perito}"'])
-
-    args.append(device_path)
-
-    args_str = " ".join(args)
-    caminho_ewf_ps = escapar_ps(str(caminho_ewf_norm))
-
-    # ---> MELHORIA AV-FRIENDLY: CAPTURA DO TERMINAL (TEXTO PURO) <---
-    caminho_log_temp = f"{caminho_destino}.ewf_console.txt"
-    caminho_log_temp_ps = escapar_ps(caminho_log_temp)
-
-    # Cria um script .ps1 temporário em texto claro.
-    # Isso permite que os Antivírus escaneiem a string exata, não acionando gatilhos heurísticos de ofuscação.
-    caminho_script_ps1 = f"{caminho_destino}.ewf_runner.ps1"
-
-    conteudo_ps1 = f"& '{caminho_ewf_ps}' {args_str} 2>&1 | Tee-Object -FilePath '{caminho_log_temp_ps}'; exit $LASTEXITCODE"
-
-    try:
-        # utf-8-sig' força a gravação do BOM.
-        # Isso garante que o PowerShell leia os acentos dos caminhos corretamente.
-        with open(caminho_script_ps1, "w", encoding="utf-8-sig") as f_script:
-            f_script.write(conteudo_ps1)
-    except Exception as e:
-        raise RuntimeError(f"Falha ao criar script temporário de extração: {e}")
-
-    caminho_script_ps1_ps = escapar_ps(caminho_script_ps1)
-
-    # Passa os argumentos como um Array ( @() ).
-    # O próprio PowerShell se encarrega de colocar as aspas certas caso a pasta tenha espaços.
-    ps_cmd = [
-        "powershell",
-        "-NoProfile",
-        "-ExecutionPolicy", "Bypass",
-        "-Command",
-        f"$scriptPath = '{caminho_script_ps1_ps}'; "
-        f"$argList = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Normal', '-File', $scriptPath); "
-        f"try {{ $p = Start-Process -FilePath 'powershell' -ArgumentList $argList -Verb RunAs -Wait -PassThru -ErrorAction Stop; if ($null -ne $p) {{ exit $p.ExitCode }} else {{ exit 1 }} }} catch {{ exit 1 }}"
-    ]
-
-    creationflags = 0x08000000 if os.name == 'nt' else 0
-
-    # CORREÇÃO 2: Usa Popen em vez de run para não bloquear o Python
-    processo = subprocess.Popen(ps_cmd, creationflags=creationflags)
-
-    # CORREÇÃO 3: O "Pulmão" da Interface. Mantém o PySide vivo e clicável.
-    while processo.poll() is None:
-        QApplication.processEvents()
-        time.sleep(0.1)  # Pausa rápida para não fritar o processador (CPU)
-
-    erro_detalhado = ""
-    foi_abortado = False
-    sucesso_confirmado = False  # <--- NOVA TRAVA: Confirmação estrita de sucesso
-
-    # Tenta ler o arquivo temporário de log do console para exibir ao perito caso o programa falhe
-    if os.path.exists(caminho_log_temp):
-        try:
-            with open(caminho_log_temp, "rb") as f_temp:
-                raw_bytes = f_temp.read()
-                saida_texto = raw_bytes.replace(b'\x00', b'').decode('utf-8', errors='ignore')
-
-                linhas = [l.strip() for l in saida_texto.splitlines() if l.strip()]
-
-                # Procura a assinatura explícita de conclusão do ewfacquire nas últimas linhas
-                if any("SUCCESS" in l.upper() or "COMPLETED" in l.upper() for l in linhas[-15:]):
-                    sucesso_confirmado = True
-
-                if linhas and any("Status: at" in l for l in linhas[-5:]):
-                    foi_abortado = True
-
-                if linhas:
-                    # Aumentamos para 10 linhas para garantir leitura total
-                    erro_detalhado = "\n".join(linhas[-10:])
-            os.remove(caminho_log_temp)
-        except Exception:
-            pass
-
-    # Apaga o script .ps1 temporário
-    if os.path.exists(caminho_script_ps1):
-        try:
-            os.remove(caminho_script_ps1)
-        except Exception:
-            pass
-
-    # NOVA VALIDAÇÃO DE AÇO: Não confiamos apenas no returncode = 0.
-    # Se retornou 0 mas o arquivo de log não registrou a palavra "SUCCESS", a janela foi morta prematuramente.
-    if processo.returncode != 0 or not sucesso_confirmado:
-
-        # Se foi abortado no meio da cópia OU se a janela foi fechada tão rápido que retornou 0 sem dar sucesso
-        if foi_abortado or (processo.returncode == 0 and not sucesso_confirmado):
-            raise RuntimeError(
-                "❌ OPERAÇÃO CANCELADA OU INTERROMPIDA.\n"
-                "A janela de extração foi fechada pelo usuário ou o processo foi interrompido antes da finalização completa da imagem."
-            )
-        else:
-            msg_erro = f"Falha na extração ou processo abortado no UAC (Código de Retorno: {processo.returncode})."
-            if erro_detalhado:
-                msg_erro += f"\n\n--- ÚLTIMAS MENSAGENS DO EWFACQUIRE ---\n{erro_detalhado}"
-            raise RuntimeError(msg_erro)
-
-    return True
 
 
 class TextEditCustodia(QTextEdit):
@@ -3107,13 +2232,7 @@ class JanelaHashes(QWidget):
 
     def _verificar_status_wb(self):
         """Verifica de forma silenciosa se o bloqueio de escrita USB está ativo no registro."""
-        try:
-            chave = winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\StorageDevicePolicies")
-            valor, _ = winreg.QueryValueEx(chave, "WriteProtect")
-            winreg.CloseKey(chave)
-            return valor == 1
-        except Exception:
-            return False
+        return verificar_status_wb()
 
     def atualizar_ui_write_blocker(self):
         """Muda o texto e a cor do botão baseando-se no registro, garantindo contraste invertido para destaque."""
@@ -3264,23 +2383,8 @@ class JanelaHashes(QWidget):
         novo_valor = 0 if ativo else 1
         acao_nome = "Desbloqueio" if ativo else "Bloqueio"
 
-        # O comando 'reg.exe add' é a forma mais nativa e estável do Windows.
-        # Ele cria a pasta StorageDevicePolicies caso não exista e injeta o DWORD silenciosamente (/f).
-        argumentos_reg = f"add HKLM\\SYSTEM\\CurrentControlSet\\Control\\StorageDevicePolicies /v WriteProtect /t REG_DWORD /d {novo_valor} /f"
-
-        comando = [
-            "powershell",
-            "-NoProfile",
-            "-WindowStyle", "Hidden",
-            "-Command",
-            f"Start-Process -FilePath 'reg.exe' -ArgumentList '{argumentos_reg}' -Verb RunAs -WindowStyle Hidden -Wait"
-        ]
-
         try:
-            import subprocess
-            # Ao rodar isso, apenas o comando 'reg.exe' pedirá permissão de Administrador (UAC).
-            # O programa Python ficará aguardando o usuário clicar em "Sim" ou "Não" na tela do Windows.
-            subprocess.run(comando, creationflags=0x08000000)
+            definir_write_blocker_registro(novo_valor)
 
             # Atualiza o botão visualmente
             self.atualizar_ui_write_blocker()
@@ -5595,9 +4699,41 @@ class JanelaHashes(QWidget):
             self._ativar_modo_admin_visual()
             self.cancelar_operacao = False
 
+            def _confirmar_espaco_e01(tamanho_origem_bytes, espaco_livre):
+                msg_espaco = QMessageBox()
+                msg_espaco.setWindowTitle("Aviso Forense - Espaço Insuficiente")
+                msg_espaco.setIcon(QMessageBox.Icon.Warning)
+
+                fonte = msg_espaco.font()
+                fonte.setPointSize(11)
+                msg_espaco.setFont(fonte)
+
+                msg_espaco.setText("<b>O local de destino não possui espaço livre suficiente!</b>")
+                str_origem = formatar_bytes_dinamico(tamanho_origem_bytes)
+                str_livre = formatar_bytes_dinamico(espaco_livre)
+
+                msg_espaco.setInformativeText(
+                    f"Tamanho bruto da unidade de origem: <b>{str_origem}</b><br>"
+                    f"Espaço livre disponível no destino: <b>{str_livre}</b><br><br>"
+                    "O E01 realiza compressão nativa (o que pode reduzir o tamanho final), "
+                    "no entanto, se o disco de destino encher, a extração falhará no meio e a evidência será corrompida.<br><br>"
+                    "O que deseja fazer?"
+                )
+                btn_continuar = msg_espaco.addButton("Continuar mesmo assim", QMessageBox.ButtonRole.DestructiveRole)
+                btn_cancelar = msg_espaco.addButton("Cancelar extração", QMessageBox.ButtonRole.RejectRole)
+
+                msg_espaco.exec()
+                return msg_espaco.clickedButton() != btn_cancelar
+
             try:
                 # O Python fica bloqueado aguardando o processo C++ terminar
-                executar_aquisicao_e01_ewf(device_path, caminho_imagem, metadados_e01)
+                executar_aquisicao_e01_ewf(
+                    device_path,
+                    caminho_imagem,
+                    metadados_e01,
+                    on_tick=QApplication.processEvents,
+                    confirmar_espaco_insuficiente=_confirmar_espaco_e01,
+                )
 
                 self.texto_saida.append("\n=== AQUISIÇÃO E01 FINALIZADA COM SUCESSO ===")
                 self.texto_saida.append(f"Metodologia: {self._raw_metodo_escolhido}")
@@ -5689,7 +4825,11 @@ class JanelaHashes(QWidget):
                                 "   🔄 Terminal de verificação aberto. Acompanhe o progresso na nova janela...")
                             QApplication.processEvents()
 
-                            sucesso, msg_verificacao = verificar_integridade_automatica(arq_principal, sha256_coleta)
+                            sucesso, msg_verificacao = verificar_integridade_automatica(
+                                arq_principal,
+                                sha256_coleta,
+                                on_tick=QApplication.processEvents,
+                            )
 
                             # Apaga o "Aguarde..." da tela
                             cursor = self.texto_saida.textCursor()
@@ -6190,20 +5330,9 @@ class JanelaHashes(QWidget):
 
     def _desbloquear_ao_fechar(self):
         """Executa a rotina de desbloqueio com UAC focada no encerramento do programa."""
-        import subprocess
-
-        argumentos_reg = "add HKLM\\SYSTEM\\CurrentControlSet\\Control\\StorageDevicePolicies /v WriteProtect /t REG_DWORD /d 0 /f"
-        comando = [
-            "powershell",
-            "-NoProfile",
-            "-WindowStyle", "Hidden",
-            "-Command",
-            f"Start-Process -FilePath 'reg.exe' -ArgumentList '{argumentos_reg}' -Verb RunAs -WindowStyle Hidden -Wait"
-        ]
-
         try:
             # Chama o UAC do Windows para a alteração
-            subprocess.run(comando, creationflags=0x08000000)
+            definir_write_blocker_registro(0)
 
             # Verifica se deu certo
             status_atualizado = self._verificar_status_wb()
