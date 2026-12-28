@@ -167,6 +167,68 @@ class TestValidacaoNfe(unittest.TestCase):
             arq_vazio.write_bytes(b"")
             self.assertIsNone(extrair_dados_nfe(str(arq_vazio)))
 
+    def test_extrair_multiplas_chaves_consecutivas_em_txt_xlsx_e_docx(self):
+        chave1 = _gerar_chave_nfe_valida(numero="000001001", cnf="11111111")
+        chave2 = _gerar_chave_nfe_valida(numero="000002002", cnf="22222222")
+        chave3 = _gerar_chave_nfe_valida(numero="000003003", cnf="33333333")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            pasta = Path(tmp)
+
+            # 1) TXT com chaves consecutivas uma por linha (e uma duplicata + prefixo numérico)
+            arq_txt = pasta / "lista_chaves.txt"
+            arq_txt.write_text(
+                f"{chave1}\n{chave2}\n0099 {chave3}\n{chave1}\n",
+                encoding="utf-8",
+            )
+            res_txt = extrair_dados_nfe(str(arq_txt))
+            self.assertIsNotNone(res_txt)
+            self.assertEqual([r["chave"] for r in res_txt], [chave1, chave2, chave3])
+            self.assertEqual([r["numero"] for r in res_txt], ["000001001", "000002002", "000003003"])
+            self.assertTrue(all(r["valida"] for r in res_txt))
+
+            # 2) XLSX com células consecutivas contendo chaves (sem texto entre elas)
+            arq_xlsx = pasta / "coluna_chaves.xlsx"
+            shared_xml = (
+                '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+                '<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+                f"<si><t>{chave1}</t></si>"
+                f"<si><t>{chave2}</t></si>"
+                f"<si><r><t>{chave3[:20]}</t></r><r><t>{chave3[20:]}</t></r></si>"
+                "</sst>"
+            )
+            with zipfile.ZipFile(arq_xlsx, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+                zf.writestr("xl/sharedStrings.xml", shared_xml.encode("utf-8"))
+
+            res_xlsx = extrair_dados_nfe(str(arq_xlsx))
+            self.assertIsNotNone(res_xlsx)
+            self.assertEqual([r["chave"] for r in res_xlsx], [chave1, chave2, chave3])
+
+            # 3) DOCX com parágrafos consecutivos (incluindo chave partida em dois runs <w:t>)
+            arq_docx = pasta / "relatorio_notas.docx"
+            doc_xml = (
+                '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+                '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+                "<w:body>"
+                f"<w:p><w:r><w:t>{chave1}</w:t></w:r></w:p>"
+                f"<w:p><w:r><w:t>{chave2[:22]}</w:t></w:r><w:r><w:t>{chave2[22:]}</w:t></w:r></w:p>"
+                "</w:body>"
+                "</w:document>"
+            )
+            with zipfile.ZipFile(arq_docx, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+                zf.writestr("word/document.xml", doc_xml.encode("utf-8"))
+
+            res_docx = extrair_dados_nfe(str(arq_docx))
+            self.assertIsNotNone(res_docx)
+            self.assertEqual([r["chave"] for r in res_docx], [chave1, chave2])
+
+            # 4) Bloco numérico longo sem nenhuma chave válida continua sendo reportado como inválido
+            arq_inv = pasta / "bloco_invalido.txt"
+            bloco_invalido = "9" * 50
+            arq_inv.write_text(f"Codigo: {bloco_invalido}\n", encoding="utf-8")
+            res_inv = extrair_dados_nfe(str(arq_inv))
+            self.assertEqual(res_inv, [{"chave": bloco_invalido, "numero": None, "valida": False}])
+
 
 if __name__ == "__main__":
     unittest.main()

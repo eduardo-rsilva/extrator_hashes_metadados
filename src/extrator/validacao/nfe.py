@@ -8,9 +8,9 @@ from ..forense.bibliotecas import HAS_PYPDF, PdfReader
 
 
 def extrair_dados_nfe(caminho_arquivo, mime_real=None):
+    """Busca Número e Chave de Acesso de Notas Fiscais mapeando o formato real (Magic Bytes)."""
     caminho_seguro = obter_caminho_curto_dos(caminho_arquivo)
 
-    """Busca Número e Chave de Acesso de Notas Fiscais mapeando o formato real (Magic Bytes)."""
     extensao_original = str(caminho_arquivo).lower().split('.')[-1]
     extensao_operacional = extensao_original
     resultados = []
@@ -46,8 +46,20 @@ def extrair_dados_nfe(caminho_arquivo, mime_real=None):
                 with zipfile.ZipFile(caminho_seguro) as z:
                     xml_content = z.read('word/document.xml')
                     tree = ET.fromstring(xml_content)
-                    textos = [node.text for node in tree.iter() if node.tag.endswith('}t') and node.text]
-                    texto_bruto = " ".join(textos)
+                    paragrafos = []
+                    for p_node in tree.iter():
+                        if p_node.tag.endswith('}p'):
+                            texto_p = "".join(
+                                t_node.text for t_node in p_node.iter()
+                                if t_node.tag.endswith('}t') and t_node.text
+                            )
+                            if texto_p:
+                                paragrafos.append(texto_p)
+                    if paragrafos:
+                        texto_bruto = "\n|\n".join(paragrafos)
+                    else:
+                        textos = [node.text for node in tree.iter() if node.tag.endswith('}t') and node.text]
+                        texto_bruto = " ".join(textos)
             except Exception:
                 pass
 
@@ -57,8 +69,16 @@ def extrair_dados_nfe(caminho_arquivo, mime_real=None):
                     if 'xl/sharedStrings.xml' in z.namelist():
                         xml_content = z.read('xl/sharedStrings.xml')
                         tree = ET.fromstring(xml_content)
-                        textos = [node.text for node in tree.iter() if node.tag.endswith('}t') and node.text]
-                        texto_bruto = " ".join(textos)
+                        itens = []
+                        for si_node in tree.iter():
+                            if si_node.tag.endswith('}si'):
+                                texto_si = "".join(
+                                    t_node.text for t_node in si_node.iter()
+                                    if t_node.tag.endswith('}t') and t_node.text
+                                )
+                                if texto_si:
+                                    itens.append(texto_si)
+                        texto_bruto = "\n|\n".join(itens)
             except Exception:
                 pass
 
@@ -80,6 +100,7 @@ def extrair_dados_nfe(caminho_arquivo, mime_real=None):
         # ==========================================
         if texto_bruto:
             blocos_processados = set()
+            chaves_validas_vistas = set()
 
             # Varre o texto atrás de blocos contínuos de 44 OU MAIS dígitos
             for match_bloco in re.finditer(r'(?:\d[\s.-]*){44,}', texto_bruto):
@@ -91,15 +112,22 @@ def extrair_dados_nfe(caminho_arquivo, mime_real=None):
 
                 nota_valida_encontrada = False
 
-                # Desliza uma janela de 44 dígitos ao longo do bloco inteiro
-                for i in range(len(bloco_limpo) - 43):
+                # Desliza uma janela de 44 dígitos ao longo do bloco inteiro,
+                # avançando 44 posições após cada chave válida para não perder chaves consecutivas
+                i = 0
+                limite = len(bloco_limpo) - 44
+                while i <= limite:
                     candidata = bloco_limpo[i:i + 44]
 
                     if validar_chave_nfe(candidata):
-                        numero = candidata[25:34]
-                        resultados.append({"chave": candidata, "numero": numero, "valida": True})
                         nota_valida_encontrada = True
-                        break  # Encontrou a chave válida, interrompe a varredura neste bloco
+                        if candidata not in chaves_validas_vistas:
+                            chaves_validas_vistas.add(candidata)
+                            numero = candidata[25:34]
+                            resultados.append({"chave": candidata, "numero": numero, "valida": True})
+                        i += 44
+                    else:
+                        i += 1
 
                 # Se nenhuma sequência dentro do bloco passar na validação, devolve o bloco completo
                 if not nota_valida_encontrada:
