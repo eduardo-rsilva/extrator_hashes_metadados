@@ -387,6 +387,36 @@ class TestDialogosGpsEKml(unittest.TestCase):
             janela.close()
             janela.deleteLater()
 
+    def test_copiar_links_gps_vincula_single_shot_ao_ciclo_de_vida_do_botao(self):
+        """Garante que QTimer.singleShot em btn_copiar recebe btn_copiar como contexto para evitar RuntimeError após deleteLater."""
+        from PySide6.QtWidgets import QApplication
+        from extrator.ui.dialogos import criar_janela_alerta_gps
+
+        app = QApplication.instance() or QApplication([])
+        self.assertIsNotNone(app)
+
+        janela = criar_janela_alerta_gps(
+            None,
+            coordenadas_gps=[("foto.jpg", -23.55052, -46.633308)],
+            tem_hash_forte=True,
+            estilo_janela="",
+            on_fechar=None,
+            on_abrir_menu_kml=lambda: None,
+        )
+        try:
+            with patch("extrator.ui.dialogos.QTimer.singleShot") as mock_single:
+                janela.btn_copiar.click()
+
+            self.assertEqual(janela.btn_copiar.text(), "Copiado!")
+            mock_single.assert_called_once()
+            args = mock_single.call_args.args
+            self.assertEqual(args[0], 1500)
+            self.assertIs(args[1], janela.btn_copiar)
+            self.assertTrue(callable(args[2]))
+        finally:
+            janela.close()
+            janela.deleteLater()
+
     def test_exibir_menu_exportacao_kml_deduplica_coordenadas_por_float(self):
         """Confirma que o botão de polígono normaliza string/float e fica desabilitado com menos de 3 pontos reais."""
         from PySide6.QtWidgets import QApplication, QDialog, QPushButton

@@ -855,9 +855,10 @@ def criar_janela_alerta_gps(
         QApplication.clipboard().setText(texto_copia)
         btn_copiar.setText("Copiado!")
 
-        # Restaura o texto original do botão após 1.5 segundos
+        # Restaura o texto original do botão após 1.5 segundos (vinculado ao ciclo de vida do botão)
         QTimer.singleShot(
             1500,
+            btn_copiar,
             lambda: btn_copiar.setText("Copiar Lista (Ctrl+C) de links Google Maps (todos os pontos encontrados)"),
         )
 
