@@ -120,19 +120,51 @@ def extrair_texto_arquivo_referencia(caminho: str) -> str:
     elif extensao == 'xlsx':
         try:
             with zipfile.ZipFile(caminho_io) as z:
+                nomes_zip = z.namelist()
                 textos = []
-                # No Excel, os textos das células ficam salvos no sharedStrings.xml
-                if 'xl/sharedStrings.xml' in z.namelist():
-                    xml_content = z.read('xl/sharedStrings.xml')
-                    tree = ET.fromstring(xml_content)
-                    for si_node in tree.iter():
-                        if si_node.tag.endswith('}si'):
-                            texto_item = ""
-                            for t_node in si_node.iter():
-                                if t_node.tag.endswith('}t') and t_node.text:
-                                    texto_item += t_node.text
-                            if texto_item:
-                                textos.append(texto_item)
+
+                # 1) Tabela compartilhada padrão (xl/sharedStrings.xml)
+                if 'xl/sharedStrings.xml' in nomes_zip:
+                    try:
+                        tree = ET.fromstring(z.read('xl/sharedStrings.xml'))
+                        for si_node in tree.iter():
+                            if si_node.tag.endswith('}si') or si_node.tag == 'si':
+                                texto_item = "".join(
+                                    t_node.text for t_node in si_node.iter()
+                                    if (t_node.tag.endswith('}t') or t_node.tag == 't') and t_node.text
+                                )
+                                if texto_item:
+                                    textos.append(texto_item)
+                    except ET.ParseError:
+                        pass
+
+                # 2) Células inlineStr e resultados textuais de fórmulas (t="str") nas abas
+                sheets = sorted(
+                    nome for nome in nomes_zip
+                    if nome.lower().startswith('xl/worksheets/') and nome.lower().endswith('.xml')
+                )
+                for sheet_name in sheets:
+                    try:
+                        tree_sheet = ET.fromstring(z.read(sheet_name))
+                    except ET.ParseError:
+                        continue
+                    for c_node in tree_sheet.iter():
+                        if not (c_node.tag.endswith('}c') or c_node.tag == 'c'):
+                            continue
+                        tipo_cel = c_node.attrib.get('t', '')
+                        if tipo_cel == 'inlineStr':
+                            texto_inline = "".join(
+                                t_node.text for t_node in c_node.iter()
+                                if (t_node.tag.endswith('}t') or t_node.tag == 't') and t_node.text
+                            )
+                            if texto_inline:
+                                textos.append(texto_inline)
+                        elif tipo_cel == 'str':
+                            for filho in c_node:
+                                if (filho.tag.endswith('}v') or filho.tag == 'v') and filho.text:
+                                    textos.append(filho.text)
+                                    break
+
                 texto_extraido = "\n".join(textos)
         except zipfile.BadZipFile:
             texto_extraido = "⚠️ Erro: O arquivo XLSX está corrompido."

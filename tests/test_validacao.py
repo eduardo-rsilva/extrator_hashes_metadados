@@ -220,6 +220,33 @@ class TestExtracaoReferenciaCustodia(unittest.TestCase):
             aviso = extrair_texto_arquivo_referencia(str(xlsx_ruim))
             self.assertIn("XLSX está corrompido", aviso)
 
+    def test_extrair_texto_xlsx_sem_shared_strings_com_inline_str_e_formula_str(self):
+        """Valida leitura de XLSX de ERP sem sharedStrings.xml contendo células inlineStr e fórmulas t='str'."""
+        md5 = hashlib.md5(b"erp inline").hexdigest().upper()
+        sha256 = hashlib.sha256(b"erp formula").hexdigest().upper()
+
+        sheet_xml = (
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+            "<sheetData>"
+            '<row r="1">'
+            f'<c r="A1" t="inlineStr"><is><r><t>{md5[:16]}</t></r><r><t>{md5[16:]}</t></r></is></c>'
+            f'<c r="B1" t="str"><f>CONCAT("x")</f><v>{sha256}</v></c>'
+            "</row>"
+            "</sheetData>"
+            "</worksheet>"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            arq_xlsx = Path(tmp) / "erp_custodia.xlsx"
+            with zipfile.ZipFile(arq_xlsx, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+                zf.writestr("xl/worksheets/sheet1.xml", sheet_xml.encode("utf-8"))
+
+            texto = extrair_texto_arquivo_referencia(str(arq_xlsx))
+            self.assertIn(md5, texto)
+            self.assertIn(sha256, texto)
+            val = ValidadorCustodia(texto)
+            self.assertEqual(val.validar("evidencia.bin", {"MD5": md5, "SHA-256": sha256})[0], 1)
+
     def test_extrair_texto_formatos_legados_doc_e_xls_retornam_aviso(self):
         """Garante que arquivos legados .doc e .xls retornam aviso explícito de formato não suportado."""
         for ext in ("doc", "xls"):
@@ -410,6 +437,32 @@ class TestValidacaoNfe(unittest.TestCase):
             arq_inv.write_text(f"Codigo: {bloco_invalido}\n", encoding="utf-8")
             res_inv = extrair_dados_nfe(str(arq_inv))
             self.assertEqual(res_inv, [{"chave": bloco_invalido, "numero": None, "valida": False}])
+
+    def test_extrair_dados_nfe_xlsx_com_inline_str_e_formula_str_sem_shared_strings(self):
+        """Valida extração de chaves NF-e em XLSX de ERP com inlineStr e t='str' sem xl/sharedStrings.xml."""
+        chave1 = _gerar_chave_nfe_valida(numero="000007001", cnf="11112222")
+        chave2 = _gerar_chave_nfe_valida(numero="000007002", cnf="33334444")
+
+        sheet_xml = (
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+            "<sheetData>"
+            '<row r="1">'
+            f'<c r="A1" t="inlineStr"><is><t>{chave1}</t></is></c>'
+            f'<c r="A2" t="str"><f>A1</f><v>{chave2}</v></c>'
+            "</row>"
+            "</sheetData>"
+            "</worksheet>"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            arq_xlsx = Path(tmp) / "erp_notas.xlsx"
+            with zipfile.ZipFile(arq_xlsx, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+                zf.writestr("xl/worksheets/sheet1.xml", sheet_xml.encode("utf-8"))
+
+            res = extrair_dados_nfe(str(arq_xlsx))
+            self.assertIsNotNone(res)
+            self.assertEqual([r["chave"] for r in res], [chave1, chave2])
+            self.assertTrue(all(r["valida"] for r in res))
 
 
 if __name__ == "__main__":

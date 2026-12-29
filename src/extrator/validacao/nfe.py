@@ -67,19 +67,52 @@ def extrair_dados_nfe(caminho_arquivo, mime_real=None):
         elif extensao_operacional == 'xlsx':
             try:
                 with zipfile.ZipFile(caminho_seguro) as z:
-                    if 'xl/sharedStrings.xml' in z.namelist():
-                        xml_content = z.read('xl/sharedStrings.xml')
-                        tree = ET.fromstring(xml_content)
-                        itens = []
-                        for si_node in tree.iter():
-                            if si_node.tag.endswith('}si'):
-                                texto_si = "".join(
-                                    t_node.text for t_node in si_node.iter()
-                                    if t_node.tag.endswith('}t') and t_node.text
+                    nomes_zip = z.namelist()
+                    itens = []
+
+                    # 1) Tabela compartilhada padrão (xl/sharedStrings.xml)
+                    if 'xl/sharedStrings.xml' in nomes_zip:
+                        try:
+                            tree = ET.fromstring(z.read('xl/sharedStrings.xml'))
+                            for si_node in tree.iter():
+                                if si_node.tag.endswith('}si') or si_node.tag == 'si':
+                                    texto_si = "".join(
+                                        t_node.text for t_node in si_node.iter()
+                                        if (t_node.tag.endswith('}t') or t_node.tag == 't') and t_node.text
+                                    )
+                                    if texto_si:
+                                        itens.append(texto_si)
+                        except ET.ParseError:
+                            pass
+
+                    # 2) Células inlineStr e resultados textuais de fórmulas (t="str") nas abas
+                    sheets = sorted(
+                        nome for nome in nomes_zip
+                        if nome.lower().startswith('xl/worksheets/') and nome.lower().endswith('.xml')
+                    )
+                    for sheet_name in sheets:
+                        try:
+                            tree_sheet = ET.fromstring(z.read(sheet_name))
+                        except ET.ParseError:
+                            continue
+                        for c_node in tree_sheet.iter():
+                            if not (c_node.tag.endswith('}c') or c_node.tag == 'c'):
+                                continue
+                            tipo_cel = c_node.attrib.get('t', '')
+                            if tipo_cel == 'inlineStr':
+                                texto_inline = "".join(
+                                    t_node.text for t_node in c_node.iter()
+                                    if (t_node.tag.endswith('}t') or t_node.tag == 't') and t_node.text
                                 )
-                                if texto_si:
-                                    itens.append(texto_si)
-                        texto_bruto = "\n|\n".join(itens)
+                                if texto_inline:
+                                    itens.append(texto_inline)
+                            elif tipo_cel == 'str':
+                                for filho in c_node:
+                                    if (filho.tag.endswith('}v') or filho.tag == 'v') and filho.text:
+                                        itens.append(filho.text)
+                                        break
+
+                    texto_bruto = "\n|\n".join(itens)
             except Exception:
                 pass
 
