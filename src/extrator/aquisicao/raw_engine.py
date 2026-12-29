@@ -34,6 +34,19 @@ from .win32_raw import (
     try_acquire_raw_device_lock,
 )
 
+# Códigos Win32 de desconexão/remoção física do dispositivo (não são bad blocks recuperáveis por zero-padding)
+ERROS_WIN32_DESCONEXAO_FATAL = frozenset({
+    2,     # ERROR_FILE_NOT_FOUND (dispositivo ejetado/removido)
+    3,     # ERROR_PATH_NOT_FOUND
+    21,    # ERROR_NOT_READY (unidade desconectada/não pronta)
+    55,    # ERROR_DEV_NOT_EXIST (dispositivo não existe mais)
+    433,   # ERROR_NO_SUCH_DEVICE (hardware removido abruptamente / cabo solto)
+    1167,  # ERROR_DEVICE_NOT_CONNECTED (dispositivo desconectado no meio da leitura)
+})
+
+# Limita a amostra textual em memória/JSON para evitar explosão de RAM em mídias severamente danificadas
+MAX_AMOSTRAS_ERROS_IO = 1000
+
 
 def _escrever_json_atomico(caminho: str, payload: dict, *, indent: int | None = None) -> None:
     """Grava JSON em arquivo temporário no mesmo diretório e substitui atomicamente via os.replace."""
@@ -75,6 +88,7 @@ def raw_hash_device(
     bytes_read_total = 0
     hash_objs = {}
     erros_io_registrados = []
+    erros_io_total = 0
     bytes_zerados_total = 0
 
     try:
@@ -156,6 +170,12 @@ def raw_hash_device(
                 err = ctypes.get_last_error()
                 msg_base = traduzir_erro_windows(err, "Falha de I/O")
 
+                if not simular_erro and err in ERROS_WIN32_DESCONEXAO_FATAL:
+                    raise RuntimeError(
+                        f"AQUISIÇÃO INTERROMPIDA — DISPOSITIVO DESCONECTADO NO OFFSET {bytes_read_total}: "
+                        f"{msg_base} Operação abortada para evitar geração de imagem/hash zerados."
+                    )
+
                 # =========================================================
                 # INÍCIO DA GRANULARIDADE DE ERRO (FALLBACK DE LEITURA)
                 # =========================================================
@@ -205,10 +225,22 @@ def raw_hash_device(
                         # Sucesso! O setor está saudável.
                         data_setor = buf_setor.raw[:setor_len]
                     else:
+                        err_setor = 23 if simular_erro_setor else ctypes.get_last_error()
+                        if not simular_erro_setor and err_setor in ERROS_WIN32_DESCONEXAO_FATAL:
+                            msg_setor = traduzir_erro_windows(err_setor, "Falha de I/O")
+                            raise RuntimeError(
+                                f"AQUISIÇÃO INTERROMPIDA — DISPOSITIVO DESCONECTADO NO OFFSET {offset_atual_setor}: "
+                                f"{msg_setor} Operação abortada para evitar geração de imagem/hash zerados."
+                            )
+
                         # O dano físico está exatamente neste setor (Real ou Simulado).
                         data_setor = b'\x00' * setor_len
                         bytes_zerados_total += setor_len
-                        erros_io_registrados.append(f"Bad block isolado no offset {offset_atual_setor}: {msg_base}")
+                        erros_io_total += 1
+                        if len(erros_io_registrados) < MAX_AMOSTRAS_ERROS_IO:
+                            erros_io_registrados.append(
+                                f"Bad block isolado no offset {offset_atual_setor}: {msg_base}"
+                            )
 
                     # Grava na imagem forense (se houver)
                     if f_img:
@@ -293,6 +325,7 @@ def raw_hash_device(
             "hashes": finalize_hashes(hash_objs),
             "cancelado": False,
             "erros_io": erros_io_registrados,
+            "erros_io_total": erros_io_total,
             "bytes_zerados": bytes_zerados_total
         }
 
@@ -467,6 +500,8 @@ def cli_raw_mode_main(argv=None) -> int:
             payload = {"ok": False, "error": "OPERAÇÃO CANCELADA PELO USUÁRIO"}
         else:
             payload = {"ok": True, "result": res}
+    except RuntimeError as e:
+        payload = {"ok": False, "error": str(e)}
     except Exception as e:
         payload = {"ok": False, "error": repr(e)}
 

@@ -2831,12 +2831,13 @@ class JanelaHashes(UiClassicaMixin, UiModernaMixin, QWidget):
 
                 # --- EXIBIÇÃO DE ERROS DE I/O E ZERO-PADDING ---
                 erros_io = res.get("erros_io", [])
+                erros_io_total = res.get("erros_io_total", len(erros_io))
                 bytes_zerados = res.get("bytes_zerados", 0)
-                if erros_io:
+                if erros_io_total > 0:
                     fmt_zerados = formatar_bytes_dinamico(bytes_zerados)
                     texto_bad_blocks = (
                         f"\n⚠️ ALERTA DE DANO FÍSICO E ZERO-PADDING:\n"
-                        f"Foram detectadas {len(erros_io)} falhas de leitura de I/O na unidade de origem.\n"
+                        f"Foram detectadas {erros_io_total} falhas de leitura de I/O na unidade de origem.\n"
                         f"Um total de {fmt_zerados} inacessíveis foi substituído por zeros (0x00).\n"
                         f"Esta técnica (Zero-padding) preserva o alinhamento da geometria física da imagem "
                         f"(essencial para a posterior análise estrutural e Data Carving) e permite a conclusão do cálculo de Hash.\n"

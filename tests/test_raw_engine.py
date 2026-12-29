@@ -225,6 +225,133 @@ class TestRawEngineFallbackBadBlocks(unittest.TestCase):
             self.assertEqual(res["hashes"]["SHA-256"], hashlib.sha256(esperado_bytes).hexdigest().upper())
             mock_close.assert_called_once_with(404)
 
+    def test_desconexao_abrupta_de_dispositivo_aborta_imediatamente_sem_zero_padding(self):
+        """Simula desconexão física (433 no chunk e 1167 no fallback) garantindo aborto imediato e erro limpo no JSON."""
+        dados = b"\xAB" * 8192
+
+        # 1) Erro fatal 433 (ERROR_NO_SUCH_DEVICE) já no 2º chunk (offset 4096): aborta sem entrar em fallback
+        dev_macro = _FakeRawDevice(dados, bad_ranges=[(4096, 8192)])
+        with tempfile.TemporaryDirectory() as tmp:
+            img_path = Path(tmp) / "desconectado_macro.dd"
+            with (
+                patch("extrator.aquisicao.raw_engine.open_device_readonly", return_value=505),
+                patch("extrator.aquisicao.raw_engine.CloseHandle") as mock_close,
+                patch("extrator.aquisicao.raw_engine.device_get_length_bytes", return_value=len(dados)),
+                patch("extrator.aquisicao.raw_engine.ReadFile", side_effect=dev_macro.read_file),
+                patch("extrator.aquisicao.raw_engine.SetFilePointerEx", side_effect=dev_macro.set_pointer),
+                patch("extrator.aquisicao.raw_engine.is_device_cdrom", return_value=False),
+                patch("extrator.aquisicao.raw_engine.ctypes.get_last_error", return_value=433),
+            ):
+                with self.assertRaises(RuntimeError) as ctx_macro:
+                    raw_hash_device(
+                        device_path=r"\\.\PhysicalDrive9",
+                        algos=["SHA-256"],
+                        chunk_size=4096,
+                        progress_json_path=None,
+                        cancel_flag_path=None,
+                        image_out_path=str(img_path),
+                    )
+
+            self.assertIn("DISPOSITIVO DESCONECTADO", str(ctx_macro.exception))
+            self.assertIn("4096", str(ctx_macro.exception))
+            self.assertNotIn(512, dev_macro.read_sizes)
+            mock_close.assert_called_once_with(505)
+
+        # 2) Erro 23 (CRC) no chunk aciona fallback, mas no 2º setor ocorre 1167 (ERROR_DEVICE_NOT_CONNECTED)
+        dev_micro = _FakeRawDevice(dados, bad_ranges=[(0, 4096)])
+        erros_seq = [23, 23, 1167]
+        idx_err = [0]
+
+        def fake_last_error():
+            val = erros_seq[min(idx_err[0], len(erros_seq) - 1)]
+            idx_err[0] += 1
+            return val
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out_json = Path(tmp) / "resultado.json"
+            with (
+                patch("extrator.aquisicao.raw_engine.os.name", "nt"),
+                patch("extrator.aquisicao.raw_engine.try_acquire_raw_device_lock", return_value=(["lk"], "ok")),
+                patch("extrator.aquisicao.raw_engine.release_raw_device_lock") as mock_release,
+                patch("extrator.aquisicao.raw_engine.open_device_readonly", return_value=506),
+                patch("extrator.aquisicao.raw_engine.CloseHandle") as mock_close_micro,
+                patch("extrator.aquisicao.raw_engine.device_get_length_bytes", return_value=len(dados)),
+                patch("extrator.aquisicao.raw_engine.ReadFile", side_effect=dev_micro.read_file),
+                patch("extrator.aquisicao.raw_engine.SetFilePointerEx", side_effect=dev_micro.set_pointer),
+                patch("extrator.aquisicao.raw_engine.is_device_cdrom", return_value=False),
+                patch("extrator.aquisicao.raw_engine.ctypes.get_last_error", side_effect=fake_last_error),
+            ):
+                rc = cli_raw_mode_main(
+                    ["--raw-hash", "--device", r"\\.\PhysicalDrive9", "--chunk", "4096", "--out-json", str(out_json)]
+                )
+
+            self.assertEqual(rc, 0)
+            mock_close_micro.assert_called_once_with(506)
+            mock_release.assert_called_once_with(["lk"])
+            # Leu 1 chunk (4096) + apenas 2 setores (512 cada), abortando no 2º setor sem ler os demais 6 setores
+            self.assertEqual(dev_micro.read_sizes, [4096, 512, 512])
+            payload = json.loads(out_json.read_text(encoding="utf-8"))
+            self.assertFalse(payload["ok"])
+            self.assertIn("DISPOSITIVO DESCONECTADO", payload["error"])
+            self.assertIn("Código OS: 1167", payload["error"])
+            self.assertFalse(payload["error"].startswith("RuntimeError("))
+
+    def test_limite_amostras_erros_io_preserva_contador_total_e_exibe_total_na_gui(self):
+        """Limita a amostra textual de erros_io sem perder erros_io_total e confirma exibição do total real na GUI."""
+        from unittest.mock import MagicMock
+        from extrator.ui.janela_principal import JanelaHashes
+
+        # 8 setores ruins consecutivos (4096 B) com limite de amostra reduzido para 3
+        dados = b"\xCC" * 4096
+        dev = _FakeRawDevice(dados, bad_ranges=[(0, 4096)])
+
+        with (
+            patch("extrator.aquisicao.raw_engine.MAX_AMOSTRAS_ERROS_IO", 3),
+            patch("extrator.aquisicao.raw_engine.open_device_readonly", return_value=606),
+            patch("extrator.aquisicao.raw_engine.CloseHandle"),
+            patch("extrator.aquisicao.raw_engine.device_get_length_bytes", return_value=len(dados)),
+            patch("extrator.aquisicao.raw_engine.ReadFile", side_effect=dev.read_file),
+            patch("extrator.aquisicao.raw_engine.SetFilePointerEx", side_effect=dev.set_pointer),
+            patch("extrator.aquisicao.raw_engine.is_device_cdrom", return_value=False),
+            patch("extrator.aquisicao.raw_engine.ctypes.get_last_error", return_value=23),
+        ):
+            res = raw_hash_device(
+                device_path=r"\\.\PhysicalDrive9",
+                algos=["SHA-256"],
+                chunk_size=4096,
+                progress_json_path=None,
+                cancel_flag_path=None,
+                image_out_path=None,
+            )
+
+        self.assertEqual(len(res["erros_io"]), 3)
+        self.assertEqual(res["erros_io_total"], 8)
+        self.assertEqual(res["bytes_zerados"], 4096)
+
+        # Confirma que _poll_raw_hash_status reporta o total real (8) e não o teto da amostra (3)
+        with tempfile.TemporaryDirectory() as tmp:
+            pasta_raw = Path(tmp) / "raw_cap"
+            pasta_raw.mkdir()
+            out_json = pasta_raw / "resultado.json"
+            out_json.write_text(json.dumps({"ok": True, "result": res}), encoding="utf-8")
+
+            linhas = []
+            fake = MagicMock()
+            fake._raw_progress_json = str(pasta_raw / "progresso.json")
+            fake._raw_out_json = str(out_json)
+            fake._raw_device = r"\\.\PhysicalDrive9"
+            fake._raw_metodo_escolhido = "Hash RAW"
+            fake._raw_caminho_imagem = None
+            fake._caminho_audit_log = None
+            fake.texto_referencia.toPlainText.return_value = ""
+            fake.texto_saida.append.side_effect = linhas.append
+
+            with patch("extrator.ui.janela_principal.QApplication.processEvents"):
+                JanelaHashes._poll_raw_hash_status(fake)
+
+            saida = "\n".join(linhas)
+            self.assertIn("Foram detectadas 8 falhas de leitura de I/O na unidade de origem.", saida)
+
 
 class TestRawEngineJsonAtomico(unittest.TestCase):
     """Valida gravação atômica de progresso e resultado JSON sem deixar arquivos temporários órfãos."""
