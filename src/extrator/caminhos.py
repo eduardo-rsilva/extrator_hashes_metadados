@@ -12,10 +12,7 @@ from .constantes import DEBUG_MESSAGES
 
 
 def get_base_dir() -> Path:
-    nuitka_onefile_parent = os.environ.get("NUITKA_ONEFILE_PARENT")
-    if nuitka_onefile_parent:
-        return Path(nuitka_onefile_parent).resolve().parent
-
+    """Retorna o diretório base do aplicativo (pasta do .exe em --standalone ou src/ em dev)."""
     if is_running_compiled():
         return Path(obter_caminho_exe()).resolve().parent
 

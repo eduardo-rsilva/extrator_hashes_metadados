@@ -80,6 +80,21 @@ class TestAquisicaoUtilitarios(unittest.TestCase):
         self.assertEqual(entrypoint.resolve(), (SRC_DIR / "extrator_hashes_metadados.py").resolve())
         self.assertTrue(entrypoint.is_file())
 
+    def test_get_base_dir_ignora_nuitka_onefile_parent_pid_e_resolve_dev_e_compilado(self):
+        """Confirma que get_base_dir ignora NUITKA_ONEFILE_PARENT (PID) e resolve corretamente em dev e compilado."""
+        import os
+        from extrator import caminhos as mod_caminhos
+
+        with patch.dict(os.environ, {"NUITKA_ONEFILE_PARENT": "14520"}, clear=False):
+            self.assertEqual(mod_caminhos.get_base_dir().resolve(), SRC_DIR.resolve())
+
+            exe_falso = str(REPO_ROOT / "dist_fake" / "extrator_hashes_metadados.exe")
+            with (
+                patch.object(mod_caminhos, "is_running_compiled", return_value=True),
+                patch.object(mod_caminhos, "obter_caminho_exe", return_value=exe_falso),
+            ):
+                self.assertEqual(mod_caminhos.get_base_dir(), Path(exe_falso).resolve().parent)
+
     def test_comparacao_versoes_sem_rede(self):
         """Valida extração semântica (major, minor, patch) e comparação entre versão remota e local sem acesso à rede."""
         self.assertEqual(extrair_tupla_versao("v7.3.1"), (7, 3, 1))
