@@ -39,19 +39,19 @@ class TestAquisicaoUtilitarios(unittest.TestCase):
     """Valida utilitários de aquisição RAW, versões, entrypoint e segurança de handles."""
 
     def test_build_runas_command_args(self):
-        """Garante escape correto de espaços, barra invertida final, aspas e strings vazias no ShellExecuteW (UAC)."""
+        """Garante escape MSVC/CRT de espaços, barras invertidas, aspas, Path e strings vazias no ShellExecuteW (UAC)."""
         args = _build_runas_command_args([
             "--raw-hash",
-            "C:\\Pasta Com Espaço\\arquivo.dd",
+            Path("C:\\Pasta Com Espaço\\arquivo.dd"),
             "C:\\Pasta Com Espaço\\",
-            'texto "entre aspas"',
+            'texto \\"entre aspas\\"',
             "",
         ])
         self.assertEqual(
             args,
             '--raw-hash "C:\\Pasta Com Espaço\\arquivo.dd" '
             '"C:\\Pasta Com Espaço\\\\" '
-            '"texto \\"entre aspas\\"" ""',
+            '"texto \\\\\\"entre aspas\\\\\\"" ""',
         )
 
     def test_traduzir_erro_windows(self):

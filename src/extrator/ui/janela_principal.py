@@ -13,7 +13,6 @@ from pathlib import Path
 import re
 import shutil
 import stat
-import subprocess
 import tempfile
 import time
 import traceback
@@ -1468,17 +1467,7 @@ class JanelaHashes(UiClassicaMixin, UiModernaMixin, QWidget):
 
         serial_hardware = "Não detectado"
         try:
-            if nivel == "LOGICO" and info.get('unidade'):
-                letra = info['unidade'].replace(":\\", "").strip()
-                ps_script = f"Get-Partition -DriveLetter {letra} | Get-Disk | Select-Object -ExpandProperty SerialNumber"
-                resultado = subprocess.run(
-                    ["powershell", "-NoProfile", "-Command", ps_script],
-                    capture_output=True, text=True, timeout=10, creationflags=0x08000000
-                )
-                saida = resultado.stdout.strip()
-                if saida:
-                    serial_hardware = saida
-            elif nivel == "FISICO":
+            if nivel == "FISICO":
                 # Se for físico, extrai o índice numérico e usa a função robusta
                 num_disco = nome_curto.replace("Disco ", "").strip()
                 serial_hardware = obter_serial_hardware(num_disco)

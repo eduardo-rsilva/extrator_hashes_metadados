@@ -302,37 +302,11 @@ def raw_hash_device(
 
 def _build_runas_command_args(params_list: list[str]) -> str:
     """
-    Constrói a string de argumentos para o ShellExecuteW no Windows.
-    Garante o quoting correto de caminhos com espaços e previne a quebra
-    do comando por barras invertidas no final de diretórios.
+    Constrói a string de argumentos para o ShellExecuteW no Windows seguindo
+    integralmente as regras de quoting MSVC/CRT (espaços, aspas internas,
+    múltiplas barras invertidas antes de aspas ou no final e strings vazias).
     """
-    args = []
-
-    for item in params_list:
-        # Garante a conversão caso a lista contenha objetos pathlib.Path
-        param = str(item)
-
-        # Parâmetros vazios devem ser passados explicitamente como strings vazias
-        if not param:
-            args.append('""')
-            continue
-
-        # Se houver espaços, tabulações ou aspas, precisamos de tratamento especial
-        if ' ' in param or '\t' in param or '"' in param:
-            # 1. Escapa aspas duplas internas já existentes
-            param_escaped = param.replace('"', '\\"')
-
-            # 2. CORREÇÃO CRUCIAL PARA O WINDOWS:
-            # Se a string terminar com barra invertida, duplicamos a barra final.
-            # Isso impede que a barra escape a aspa dupla de fechamento.
-            if param_escaped.endswith('\\'):
-                param_escaped += '\\'
-
-            args.append(f'"{param_escaped}"')
-        else:
-            args.append(param)
-
-    return " ".join(args)
+    return subprocess.list2cmdline([str(item) for item in params_list])
 
 
 def relancar_elevado(params_list: list[str]) -> int:
