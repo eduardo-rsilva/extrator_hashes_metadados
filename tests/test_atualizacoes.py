@@ -205,6 +205,19 @@ class TestAtualizacoesSideBySide(unittest.TestCase):
             self.assertEqual(res_timeout["status"], "erro_geral")
             self.assertFalse((pasta_temp / "extrator_update_7.4.1.zip").exists())
 
+            # Confirma que erro_geral devolve pasta_extracao limpa (sem prefixo \\?\) mesmo com prefixo estendido
+            with (
+                patch("extrator.atualizacoes.is_running_compiled", return_value=False),
+                patch("extrator.atualizacoes.BASE_DIR", pasta_atual),
+                patch("extrator.atualizacoes.tempfile.gettempdir", return_value=str(pasta_temp)),
+                patch("extrator.atualizacoes.urllib.request.urlopen", side_effect=RuntimeError("rede indisponível")),
+            ):
+                res_erro = executar_atualizacao_automatica("https://exemplo/release.zip", "v7.4.1")
+
+            self.assertEqual(res_erro["status"], "erro_geral")
+            self.assertIsNotNone(res_erro["pasta_extracao"])
+            self.assertFalse(str(res_erro["pasta_extracao"]).startswith("\\\\?\\"))
+
     def test_checagem_manual_tag_remota_invalida_chama_callback_sem_travar(self):
         """Simula resposta da API do GitHub com tag sem X.Y.Z e garante disparo de on_resultado_manual(False, ...)."""
         import json

@@ -1119,9 +1119,12 @@ class JanelaHashes(UiClassicaMixin, UiModernaMixin, QWidget):
         if hasattr(self, "_worker_atualizacao") and self._worker_atualizacao is not None:
             self._worker_atualizacao.wait(2000)
 
-        # Abre a pasta nova na cara do usuário para ele ver o arquivo
+        # Abre a pasta nova na cara do usuário para ele ver o arquivo (sem abortar encerramento se Explorer falhar)
         if os.name == 'nt':
-            os.startfile(obter_caminho_longo(pasta_extracao))
+            try:
+                os.startfile(obter_caminho_longo(pasta_extracao))
+            except OSError:
+                pass
 
         # Fecha a versão velha
         QApplication.quit()

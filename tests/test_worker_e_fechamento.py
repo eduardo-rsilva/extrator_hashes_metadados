@@ -270,6 +270,26 @@ class TestCloseEventProcessamentoAtivo(unittest.TestCase):
         self.assertIs(estado_no_quit.get("processando"), False)
         fake._worker_atualizacao.wait.assert_called_once_with(2000)
 
+    def test_finalizar_atualizacao_sucesso_encerra_mesmo_se_startfile_lancar_oserror(self):
+        """Confirma que OSError em os.startfile não impede QApplication.quit() após atualização bem-sucedida."""
+        fake = self._criar_fake_janela(worker_rodando=False, raw_ativo=False)
+        fake.processando = True
+        fake._worker_atualizacao = MagicMock()
+        fake.chk_modo_escuro.isChecked.return_value = False
+
+        with (
+            patch("extrator.ui.janela_principal.QMessageBox", return_value=MagicMock()),
+            patch("extrator.ui.janela_principal.os.startfile", side_effect=OSError("Explorer bloqueado"), create=True),
+            patch("extrator.ui.janela_principal.QApplication.quit") as mock_quit,
+        ):
+            JanelaHashes._finalizar_atualizacao_automatica(
+                fake,
+                {"status": "sucesso", "pasta_extracao": r"C:\NovaPasta", "erro": None},
+            )
+
+        self.assertFalse(fake.processando)
+        mock_quit.assert_called_once()
+
 
 class _FakeSignal:
     def __init__(self):

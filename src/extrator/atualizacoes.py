@@ -193,6 +193,7 @@ def executar_atualizacao_automatica(
     # Inicializa as variáveis para o bloco de limpeza (evita alertas da IDE)
     caminho_zip = None
     pasta_extracao = None
+    pasta_extracao_exibicao = None
     extracao_iniciada = False
 
     def _notificar(mensagem: str, processar_eventos: bool = False):
@@ -309,6 +310,6 @@ def executar_atualizacao_automatica(
 
         return {
             "status": "erro_geral",
-            "pasta_extracao": pasta_extracao,
+            "pasta_extracao": pasta_extracao_exibicao,
             "erro": str(e),
         }
