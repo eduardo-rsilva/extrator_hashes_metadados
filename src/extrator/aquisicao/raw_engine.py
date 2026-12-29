@@ -30,7 +30,6 @@ from .win32_raw import (
     is_elevated,
     open_device_readonly,
     release_raw_device_lock,
-    shell32,
     traduzir_erro_windows,
     try_acquire_raw_device_lock,
 )

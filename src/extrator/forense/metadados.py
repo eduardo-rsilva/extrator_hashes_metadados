@@ -273,6 +273,7 @@ def obter_metadados_avancados(caminho_arquivo, extrair_raw=False, mime_pre_calcu
                             f"   ↳ Diagnóstico Interno: O contêiner ZIP foi identificado compatível com o formato .{formato_detectado.upper()}.")
                         metadados_extras.append("")
                         extensao = formato_detectado
+                        extensao_falsa_detectada = formato_detectado.upper()
 
                     elif mime_verdadeiro == 'application/msword':
                         formato_detectado = 'doc'
@@ -292,6 +293,7 @@ def obter_metadados_avancados(caminho_arquivo, extrair_raw=False, mime_pre_calcu
                             f"   ↳ Diagnóstico Interno: O arquivo OLE Legado foi identificado compatível com o formato .{formato_detectado.upper()}.")
                         metadados_extras.append("")
                         extensao = formato_detectado
+                        extensao_falsa_detectada = formato_detectado.upper()
 
                     else:
                         metadados_extras.append(

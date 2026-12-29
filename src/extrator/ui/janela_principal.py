@@ -2963,6 +2963,7 @@ class JanelaHashes(UiClassicaMixin, UiModernaMixin, QWidget):
             codigo_saida = monitor.obter_codigo_saida()
             self._fechar_monitor_raw()
             self.btn_cancelar.setEnabled(False)
+            self.btn_cancelar.setText("CANCELAR PROCESSAMENTO")
 
             str_codigo = str(codigo_saida) if codigo_saida is not None else "desconhecido"
             self.texto_saida.append("\n=== RESULTADO RAW ===")
@@ -3894,8 +3895,20 @@ class JanelaHashes(UiClassicaMixin, UiModernaMixin, QWidget):
                     # ----------------------------------------------------
 
             # Comportamento padrão: Se for arquivo, pasta comum ou múltiplos itens
-            # Verifica se pelo menos um dos itens arrastados é um diretório (suportando MAX_PATH)
-            tem_diretorio = any(os.path.isdir(obter_caminho_io_windows(c)) for c in caminhos)
+            # Verifica se pelo menos um dos itens arrastados é um diretório real (sem seguir symlinks/junções)
+            def _eh_diretorio_real(caminho_item: str) -> bool:
+                try:
+                    st_item = os.lstat(obter_caminho_io_windows(caminho_item))
+                except OSError:
+                    return False
+                if stat.S_ISLNK(st_item.st_mode):
+                    return False
+                mount_point_tag = getattr(stat, "IO_REPARSE_TAG_MOUNT_POINT", 0xA0000003)
+                if getattr(st_item, "st_reparse_tag", 0) == mount_point_tag:
+                    return False
+                return stat.S_ISDIR(st_item.st_mode)
+
+            tem_diretorio = any(_eh_diretorio_real(c) for c in caminhos)
 
             if tem_diretorio:
                 incluir_sub = self.perguntar_incluir_subdiretorios()

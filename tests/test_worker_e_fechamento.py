@@ -1372,6 +1372,7 @@ class TestProtecaoLinksSimbolicos(unittest.TestCase):
             fake.destravar_interface.assert_called_once()
             fake._restaurar_hashes_anteriores.assert_called_once()
             fake.btn_cancelar.setEnabled.assert_called_with(False)
+            fake.btn_cancelar.setText.assert_called_with("CANCELAR PROCESSAMENTO")
             fake.lbl_progresso_total.setText.assert_called_with("Progresso RAW - Cancelado / Erro")
             self.assertFalse(pasta_raw.exists())
 
@@ -1438,6 +1439,32 @@ class TestProtecaoLinksSimbolicos(unittest.TestCase):
         with patch("extrator.ui.janela_principal.QApplication.processEvents"):
             JanelaHashes.acao_cancelar(fake_canc)
         self.assertTrue(fake_canc.cancelar_operacao)
+
+    def test_drop_event_nao_pergunta_subdiretorios_para_juncao_ou_symlink_de_pasta(self):
+        """Garante que arrastar uma junção NTFS ou symlink de diretório não dispara perguntar_incluir_subdiretorios."""
+        import stat
+
+        fake_st_juncao = MagicMock()
+        fake_st_juncao.st_mode = stat.S_IFDIR | 0o755
+        fake_st_juncao.st_reparse_tag = getattr(stat, "IO_REPARSE_TAG_MOUNT_POINT", 0xA0000003)
+
+        fake_url = MagicMock()
+        fake_url.toLocalFile.return_value = r"C:\Temp\juncao_pasta"
+        fake_event = MagicMock()
+        fake_event.mimeData.return_value.urls.return_value = [fake_url]
+
+        fake_janela = MagicMock()
+        fake_janela.processando = False
+
+        with (
+            patch("extrator.ui.janela_principal.os.lstat", return_value=fake_st_juncao),
+            patch("extrator.ui.janela_principal.QTimer.singleShot") as mock_single,
+        ):
+            JanelaHashes.dropEvent(fake_janela, fake_event)
+
+        fake_janela.perguntar_incluir_subdiretorios.assert_not_called()
+        mock_single.assert_called_once()
+        self.assertIs(mock_single.call_args.args[1], fake_janela)
 
 
 if __name__ == "__main__":
