@@ -3367,9 +3367,14 @@ class JanelaHashes(UiClassicaMixin, UiModernaMixin, QWidget):
         caminho_seguro = obter_caminho_io_windows(caminho_arquivo)
 
         try:
-            # --- PROTEÇÃO FORENSE: BLOQUEIO DE ARQUIVOS EM NUVEM E ACESSO ---
+            # --- PROTEÇÃO FORENSE: BLOQUEIO DE LINKS SIMBÓLICOS E ARQUIVOS EM NUVEM ---
             # Usa o lstat seguro no lugar do stat antigo
             stat_info = os.lstat(caminho_seguro)
+            if stat.S_ISLNK(stat_info.st_mode):
+                return {
+                    'sucesso': False,
+                    'erro': 'LINK SIMBÓLICO DETECTADO: Ponteiro ignorado por segurança forense (não seguido).',
+                }
 
             if os.name == 'nt':
                 try:
@@ -3982,6 +3987,12 @@ class JanelaHashes(UiClassicaMixin, UiModernaMixin, QWidget):
             alvo_erro = getattr(exc, "filename", None) or "(caminho desconhecido)"
             erros_varredura.append(f"{obter_caminho_longo(str(alvo_erro))} — {exc.strerror or exc}")
 
+        def _eh_link_simbolico_ou_juncao(st_info) -> bool:
+            if stat.S_ISLNK(st_info.st_mode):
+                return True
+            mount_point_tag = getattr(stat, "IO_REPARSE_TAG_MOUNT_POINT", 0xA0000003)
+            return getattr(st_info, "st_reparse_tag", 0) == mount_point_tag
+
         for caminho in caminhos_iniciais:
             # Normaliza o caminho vindo da interface
             caminho = os.path.normpath(caminho)
@@ -3996,19 +4007,54 @@ class JanelaHashes(UiClassicaMixin, UiModernaMixin, QWidget):
             # Expande eventual formato 8.3 apenas uma vez por item raiz selecionado/arrastado
             caminho = obter_caminho_longo(caminho)
 
-            # 3. Usa o stat seguro para decidir se é arquivo ou pasta
-            if stat.S_ISREG(st_caminho.st_mode):
+            # 3. Bloqueia links simbólicos/junções e decide de forma segura se é arquivo ou pasta
+            if _eh_link_simbolico_ou_juncao(st_caminho):
+                erros_varredura.append(
+                    f"{caminho} — Link simbólico/junção ignorado por segurança forense (não seguido)."
+                )
+            elif stat.S_ISREG(st_caminho.st_mode):
                 arquivos_encontrados.append(caminho)
             elif stat.S_ISDIR(st_caminho.st_mode):
                 if incluir_sub:
                     # Força prefixo estendido \\?\ desde a raiz para descer subárvores > 260 chars
                     raiz_walk = obter_caminho_io_windows(caminho, forcar_estendido=True)
-                    for raiz, _, arquivos in os.walk(raiz_walk, onerror=_registrar_erro_walk):
+                    for raiz, subdirs, arquivos in os.walk(
+                        raiz_walk, onerror=_registrar_erro_walk, followlinks=False
+                    ):
                         # os.walk já retorna os nomes longos reais do sistema de arquivos;
                         # remove apenas o prefixo \\?\ uma vez por pasta (sem syscall por arquivo)
                         raiz_exibicao = normalizar_caminho_exibicao(raiz, expandir_83=False)
+
+                        # Filtra subdiretórios que sejam symlinks/junções e registra aviso explícito
+                        subdirs_validos = []
+                        for subdir in subdirs:
+                            caminho_sub_io = os.path.join(raiz, subdir)
+                            caminho_sub_exib = os.path.join(raiz_exibicao, subdir)
+                            try:
+                                st_sub = os.lstat(caminho_sub_io)
+                                if _eh_link_simbolico_ou_juncao(st_sub):
+                                    erros_varredura.append(
+                                        f"{caminho_sub_exib} — Link simbólico/junção ignorado por segurança forense (não seguido)."
+                                    )
+                                    continue
+                            except OSError:
+                                pass
+                            subdirs_validos.append(subdir)
+                        subdirs[:] = subdirs_validos
+
                         for arquivo in arquivos:
-                            arquivos_encontrados.append(os.path.join(raiz_exibicao, arquivo))
+                            caminho_arq_io = os.path.join(raiz, arquivo)
+                            caminho_arq_exib = os.path.join(raiz_exibicao, arquivo)
+                            try:
+                                st_arq = os.lstat(caminho_arq_io)
+                                if _eh_link_simbolico_ou_juncao(st_arq):
+                                    erros_varredura.append(
+                                        f"{caminho_arq_exib} — Link simbólico/junção ignorado por segurança forense (não seguido)."
+                                    )
+                                    continue
+                            except OSError:
+                                pass
+                            arquivos_encontrados.append(caminho_arq_exib)
                 else:
                     try:
                         itens_dir = os.listdir(obter_caminho_io_windows(caminho))
@@ -4020,7 +4066,11 @@ class JanelaHashes(UiClassicaMixin, UiModernaMixin, QWidget):
                         try:
                             # 4. Proteção contra download de arquivo em nuvem ao olhar o que tem dentro da pasta raiz
                             st_item = os.lstat(obter_caminho_io_windows(caminho_completo))
-                            if stat.S_ISREG(st_item.st_mode):
+                            if _eh_link_simbolico_ou_juncao(st_item):
+                                erros_varredura.append(
+                                    f"{caminho_completo} — Link simbólico/junção ignorado por segurança forense (não seguido)."
+                                )
+                            elif stat.S_ISREG(st_item.st_mode):
                                 arquivos_encontrados.append(caminho_completo)
                         except OSError:
                             continue
@@ -4095,7 +4145,7 @@ class JanelaHashes(UiClassicaMixin, UiModernaMixin, QWidget):
                     self.texto_saida.append(f"   ↳ {caminho}")
 
             if erros_varredura:
-                self.texto_saida.append("⚠️ AVISO: Diretórios/itens inacessíveis durante a varredura:")
+                self.texto_saida.append("⚠️ AVISO: Diretórios/itens ignorados ou inacessíveis durante a varredura:")
                 for erro_dir in erros_varredura:
                     self.texto_saida.append(f"   ↳ {erro_dir}")
 
@@ -4137,7 +4187,9 @@ class JanelaHashes(UiClassicaMixin, UiModernaMixin, QWidget):
         inicializar_mimetypes(self.texto_saida)
 
         if erros_varredura:
-            self.texto_saida.append("⚠️ AVISO: Alguns diretórios não puderam ser percorridos na varredura:")
+            self.texto_saida.append(
+                "⚠️ AVISO: Alguns diretórios/itens foram ignorados ou não puderam ser percorridos na varredura:"
+            )
             for erro_dir in erros_varredura:
                 self.texto_saida.append(f"   ↳ {erro_dir}")
             self.texto_saida.append("")

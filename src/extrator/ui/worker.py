@@ -8,6 +8,7 @@ import math
 import msvcrt
 import os
 import re
+import stat
 import threading
 from typing import Any
 import zlib
@@ -88,6 +89,11 @@ class WorkerExtracao(QThread):
 
         try:
             stat_info = os.lstat(caminho_seguro)
+            if stat.S_ISLNK(stat_info.st_mode):
+                return {
+                    'sucesso': False,
+                    'erro': 'LINK SIMBÓLICO DETECTADO: Ponteiro ignorado por segurança forense (não seguido).',
+                }
             if os.name == 'nt':
                 # 1. BLOQUEIO NUVEM MICROSOFT
                 if hasattr(stat_info, 'st_file_attributes'):

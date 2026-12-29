@@ -1172,5 +1172,97 @@ class TestTemasContrasteAdminEEscuro(unittest.TestCase):
             self.assertIn("#66b2ff", texto_kml)
 
 
+class TestProtecaoLinksSimbolicos(unittest.TestCase):
+    """Valida que links simbólicos nunca são seguidos na coleta nem no WorkerExtracao, gerando aviso explícito."""
+
+    def test_coletar_e_processar_ignora_links_simbolicos_em_selecao_direta_listdir_e_os_walk(self):
+        """Simula symlinks em seleção direta, pasta sem subdiretórios e os.walk, garantindo exclusão e aviso forense."""
+        from pathlib import Path
+        import stat
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            pasta = Path(tmp) / "evidencias"
+            sub = pasta / "sub"
+            sub.mkdir(parents=True)
+            arq_real = sub / "real.txt"
+            arq_link = sub / "link_falso.txt"
+            arq_real.write_text("real", encoding="utf-8")
+            arq_link.write_text("placeholder", encoding="utf-8")
+
+            lstat_real = os.lstat
+
+            def lstat_simulando_symlink(caminho):
+                st = lstat_real(caminho)
+                if os.path.basename(str(caminho)) == "link_falso.txt":
+                    fake_st = MagicMock()
+                    fake_st.st_mode = stat.S_IFLNK | 0o777
+                    fake_st.st_size = 0
+                    fake_st.st_reparse_tag = 0
+                    return fake_st
+                return st
+
+            # 1) Seleção direta do link simbólico
+            fake_direto = MagicMock()
+            fake_direto.texto_referencia.toPlainText.return_value = ""
+            with patch("extrator.ui.janela_principal.os.lstat", side_effect=lstat_simulando_symlink):
+                JanelaHashes.coletar_e_processar(fake_direto, [str(arq_link)], override_subdirs=True)
+
+            self.assertEqual(fake_direto.processar_arquivos.call_args.args[0], [])
+            self.assertEqual(len(fake_direto._erros_varredura_recentes), 1)
+            self.assertIn("Link simbólico", fake_direto._erros_varredura_recentes[0])
+
+            # 2) Pasta com subdiretórios (os.walk): coleta apenas real.txt e registra link_falso.txt como ignorado
+            fake_walk = MagicMock()
+            fake_walk.texto_referencia.toPlainText.return_value = ""
+            with patch("extrator.ui.janela_principal.os.lstat", side_effect=lstat_simulando_symlink):
+                JanelaHashes.coletar_e_processar(fake_walk, [str(pasta)], override_subdirs=True)
+
+            encontrados_walk = fake_walk.processar_arquivos.call_args.args[0]
+            self.assertEqual([os.path.basename(p) for p in encontrados_walk], ["real.txt"])
+            self.assertEqual(len(fake_walk._erros_varredura_recentes), 1)
+            self.assertIn("link_falso.txt", fake_walk._erros_varredura_recentes[0])
+
+            # 3) Pasta sem subdiretórios (os.listdir): coleta apenas real.txt e registra link_falso.txt
+            fake_flat = MagicMock()
+            fake_flat.texto_referencia.toPlainText.return_value = ""
+            with patch("extrator.ui.janela_principal.os.lstat", side_effect=lstat_simulando_symlink):
+                JanelaHashes.coletar_e_processar(fake_flat, [str(sub)], override_subdirs=False)
+
+            encontrados_flat = fake_flat.processar_arquivos.call_args.args[0]
+            self.assertEqual([os.path.basename(p) for p in encontrados_flat], ["real.txt"])
+            self.assertEqual(len(fake_flat._erros_varredura_recentes), 1)
+            self.assertIn("link_falso.txt", fake_flat._erros_varredura_recentes[0])
+
+    def test_worker_recusa_abrir_link_simbolico_sem_seguir_alvo(self):
+        """Garante que WorkerExtracao._obter_metadados_e_hashes_worker bloqueia S_ISLNK antes de chamar open()."""
+        import stat
+
+        fake_st = MagicMock()
+        fake_st.st_mode = stat.S_IFLNK | 0o777
+        fake_st.st_size = 0
+
+        worker = WorkerExtracao(
+            lista_arquivos=[r"C:\Temp\link_falso.txt"],
+            info_drive=None,
+            texto_custodia="",
+            veio_de_pdf=False,
+            algos_selecionados=["SHA-256"],
+            extrair_meta=False,
+            extrair_raw=False,
+            extrair_nfe=False,
+        )
+
+        with (
+            patch("extrator.ui.worker.os.lstat", return_value=fake_st),
+            patch("builtins.open") as mock_open,
+        ):
+            res = worker._obter_metadados_e_hashes_worker(r"C:\Temp\link_falso.txt", ["SHA-256"])
+
+        self.assertFalse(res["sucesso"])
+        self.assertIn("LINK SIMBÓLICO", res["erro"])
+        mock_open.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()
