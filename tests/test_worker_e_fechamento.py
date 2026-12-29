@@ -122,6 +122,7 @@ class TestCloseEventProcessamentoAtivo(unittest.TestCase):
         fake.timer_wb = MagicMock()
         fake.timer_wb.isActive.return_value = True
         fake._verificar_status_wb.return_value = False
+        fake._e01_em_andamento = False
         fake.janela_gps = None
         return fake
 
@@ -183,6 +184,22 @@ class TestCloseEventProcessamentoAtivo(unittest.TestCase):
         fake._raw_timer.stop.assert_called_once()
         fake.worker.wait.assert_not_called()
         event.accept.assert_called_once()
+
+    def test_close_event_impede_fechamento_durante_aquisicao_e01_ativa(self):
+        """Garante que closeEvent ignora o fechamento com aviso enquanto ewfacquire/ewfverify está ativo."""
+        fake = self._criar_fake_janela(worker_rodando=False, raw_ativo=False)
+        fake._e01_em_andamento = True
+        fake.processando = True
+        event = MagicMock()
+        fake_msg = MagicMock()
+
+        with patch("extrator.ui.janela_principal.QMessageBox", return_value=fake_msg):
+            JanelaHashes.closeEvent(fake, event)
+
+        event.ignore.assert_called_once()
+        event.accept.assert_not_called()
+        fake.acao_cancelar.assert_not_called()
+        fake_msg.exec.assert_called_once()
 
 
 class _FakeSignal:
@@ -426,6 +443,7 @@ class TestPosAquisicaoE01(unittest.TestCase):
             fake.lbl_progresso_total.setText.assert_any_call("Progresso RAW - Concluído!")
             self.assertTrue(arq_audit.is_file())
             self.assertIn("BB" * 32, arq_audit.read_text(encoding="utf-8"))
+            self.assertFalse(fake._e01_em_andamento)
 
 
 class TestCancelamentoUacERestauracaoHashes(unittest.TestCase):

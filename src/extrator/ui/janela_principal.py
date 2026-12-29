@@ -182,6 +182,7 @@ class JanelaHashes(UiClassicaMixin, UiModernaMixin, QWidget):
         self.setAcceptDrops(True)
         self.cancelar_operacao = False
         self.processando = False
+        self._e01_em_andamento = False
 
         self.setup_ui()
 
@@ -2345,6 +2346,7 @@ class JanelaHashes(UiClassicaMixin, UiModernaMixin, QWidget):
                 msg_espaco.exec()
                 return msg_espaco.clickedButton() != btn_cancelar
 
+            self._e01_em_andamento = True
             try:
                 # O Python fica bloqueado aguardando o processo C++ terminar
                 executar_aquisicao_e01_ewf(
@@ -2540,6 +2542,8 @@ class JanelaHashes(UiClassicaMixin, UiModernaMixin, QWidget):
 
                 self._salvar_relatorio_automatico()
                 return
+            finally:
+                self._e01_em_andamento = False
 
             # SE DEU TUDO CERTO, RODA A FINALIZAÇÃO NORMAL DE SUCESSO AQUI:
             self._desativar_modo_admin_visual()
@@ -2883,11 +2887,48 @@ class JanelaHashes(UiClassicaMixin, UiModernaMixin, QWidget):
         # ==========================================================
         # 0. VERIFICAÇÃO DE PROCESSAMENTO / AQUISIÇÃO EM ANDAMENTO
         # ==========================================================
+        is_dark_close = hasattr(self, "chk_modo_escuro") and self.chk_modo_escuro.isChecked()
+        estilo_msg_close = (
+            "QMessageBox { background-color: #2b2b2b; } "
+            "QMessageBox QLabel { color: #f0f0f0; } "
+            "QMessageBox QPushButton { background-color: #3c3f41; color: #ffffff; border: 1px solid #555555; padding: 6px 14px; border-radius: 4px; } "
+            "QMessageBox QPushButton:hover { background-color: #505355; }"
+            if is_dark_close
+            else
+            "QMessageBox { background-color: #f5f5f5; } "
+            "QMessageBox QLabel { color: #111111; } "
+            "QMessageBox QPushButton { background-color: #e0e0e0; color: #000000; border: 1px solid #b5b5b5; padding: 6px 14px; border-radius: 4px; } "
+            "QMessageBox QPushButton:hover { background-color: #d0d0d0; }"
+        )
+
+        # Impede destruir a janela principal enquanto ewfacquire/ewfverify rodam de forma síncrona via processEvents
+        if getattr(self, '_e01_em_andamento', False) is True:
+            msg_e01 = QMessageBox(self)
+            msg_e01.setStyleSheet(estilo_msg_close)
+            msg_e01.setWindowTitle("Aquisição / Verificação .E01 em Andamento")
+            msg_e01.setIcon(QMessageBox.Icon.Warning)
+
+            fonte_e01 = msg_e01.font()
+            fonte_e01.setPointSize(11)
+            msg_e01.setFont(fonte_e01)
+
+            msg_e01.setText("<b>Existe uma aquisição ou verificação .E01 ativa no terminal externo!</b>")
+            msg_e01.setInformativeText(
+                "Aguarde o término do processo no terminal do ewfacquire/ewfverify ou "
+                "feche primeiro a janela do terminal para interromper a operação com segurança "
+                "antes de encerrar o programa."
+            )
+            msg_e01.addButton("Entendi", QMessageBox.ButtonRole.AcceptRole)
+            msg_e01.exec()
+            event.ignore()
+            return
+
         worker_ativo = hasattr(self, 'worker') and self.worker is not None and self.worker.isRunning()
         raw_ativo = hasattr(self, '_raw_timer') and self._raw_timer is not None and self._raw_timer.isActive()
 
         if getattr(self, 'processando', False) or worker_ativo or raw_ativo:
             msg_proc = QMessageBox(self)
+            msg_proc.setStyleSheet(estilo_msg_close)
             msg_proc.setWindowTitle("Processamento em Andamento")
             msg_proc.setIcon(QMessageBox.Icon.Warning)
 
@@ -3172,6 +3213,7 @@ class JanelaHashes(UiClassicaMixin, UiModernaMixin, QWidget):
 
     def destravar_interface(self):
         self.processando = False
+        self._e01_em_andamento = False
 
         # --- DESBLOQUEIO DA INTERFACE CLÁSSICA ---
         self.grupo_wb.setEnabled(True)

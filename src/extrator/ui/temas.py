@@ -138,6 +138,24 @@ ESTILO_MODO_ADMIN = """
                                 color: #888888; 
                                 border: 1px solid #550000; 
                             }
+
+                            /* Protege QMessageBox filhos da janela principal contra texto claro em fundo claro */
+                            #MainWindow QMessageBox {
+                                background-color: #f5f5f5;
+                            }
+                            #MainWindow QMessageBox QLabel {
+                                color: #111111;
+                            }
+                            #MainWindow QMessageBox QPushButton {
+                                background-color: #e0e0e0;
+                                color: #000000;
+                                border: 1px solid #b5b5b5;
+                                padding: 6px 14px;
+                                border-radius: 4px;
+                            }
+                            #MainWindow QMessageBox QPushButton:hover {
+                                background-color: #d0d0d0;
+                            }
     
                             QProgressBar {
                                 border: 1px solid #7a0000;
