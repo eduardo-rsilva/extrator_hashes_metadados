@@ -2105,8 +2105,10 @@ class JanelaHashes(UiClassicaMixin, UiModernaMixin, QWidget):
             # ---> PREPARAÇÃO: CAPTURA DO TAMANHO DA ORIGEM PARA VALIDAÇÃO DE ESPAÇO <---
             # Usa lógica nativa de baixo-nível que ignora partições, lê os limites físicos e garante CloseHandle
             tamanho_origem_bytes = obter_tamanho_dispositivo_seguro(device_path)
+            espaco_ja_validado = False
 
             while True:
+                espaco_ja_validado = False
                 # noinspection PyTypeChecker
                 opcoes_dir = QFileDialog.Option.ShowDirsOnly | QFileDialog.Option.DontUseNativeDialog
                 diretorio_escolhido = QFileDialog.getExistingDirectory(self, "Selecione o local para salvar",
@@ -2179,6 +2181,7 @@ class JanelaHashes(UiClassicaMixin, UiModernaMixin, QWidget):
                                     self.texto_saida.append(
                                         "\n[!] Operação cancelada pelo usuário (Espaço insuficiente no destino).")
                                     return
+                            espaco_ja_validado = True
                         except Exception:
                             pass
                     # -------------------------------------------------------------------------
@@ -2198,8 +2201,13 @@ class JanelaHashes(UiClassicaMixin, UiModernaMixin, QWidget):
                     self.texto_saida.append("\n[!] Operação cancelada (Destino não selecionado).")
                     return
 
-            # Chama a função de processamento (Note o novo parâmetro metadados adicionado!)
-            self._iniciar_raw_hash_elevado(device_path, caminho_imagem, formato_escolhido["meta"])
+            # Chama a função de processamento (evitando checagem duplicada de espaço no E01)
+            self._iniciar_raw_hash_elevado(
+                device_path,
+                caminho_imagem,
+                formato_escolhido["meta"],
+                espaco_ja_validado=espaco_ja_validado,
+            )
 
         elif resultado_imagem == 2:
             # O usuário quer APENAS extrair o hash RAW, sem gerar arquivo .dd ou .E01
@@ -2268,7 +2276,14 @@ class JanelaHashes(UiClassicaMixin, UiModernaMixin, QWidget):
 
             self._iniciar_raw_hash_elevado(device_path)
 
-    def _iniciar_raw_hash_elevado(self, device_path: str, caminho_imagem: str = "", metadados_e01: dict = None):
+    def _iniciar_raw_hash_elevado(
+        self,
+        device_path: str,
+        caminho_imagem: str = "",
+        metadados_e01: dict = None,
+        *,
+        espaco_ja_validado: bool = False,
+    ):
         lf, _ = try_acquire_raw_device_lock(device_path)
         if lf is None:
             QMessageBox.warning(self, "RAW em andamento",
@@ -2384,7 +2399,7 @@ class JanelaHashes(UiClassicaMixin, UiModernaMixin, QWidget):
             self.cancelar_operacao = False
 
             def _confirmar_espaco_e01(tamanho_origem_bytes, espaco_livre):
-                msg_espaco = QMessageBox()
+                msg_espaco = QMessageBox(self)
                 msg_espaco.setWindowTitle("Aviso Forense - Espaço Insuficiente")
                 msg_espaco.setIcon(QMessageBox.Icon.Warning)
 
@@ -2417,7 +2432,7 @@ class JanelaHashes(UiClassicaMixin, UiModernaMixin, QWidget):
                     caminho_imagem,
                     metadados_e01,
                     on_tick=QApplication.processEvents,
-                    confirmar_espaco_insuficiente=_confirmar_espaco_e01,
+                    confirmar_espaco_insuficiente=(None if espaco_ja_validado else _confirmar_espaco_e01),
                 )
 
                 self.texto_saida.append("\n=== AQUISIÇÃO E01 FINALIZADA COM SUCESSO ===")

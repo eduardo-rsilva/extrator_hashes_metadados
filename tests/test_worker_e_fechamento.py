@@ -558,6 +558,49 @@ class TestPosAquisicaoE01(unittest.TestCase):
         self.assertEqual(eventos[2][1], eventos[4][1])
         self.assertFalse(fake._e01_em_andamento)
 
+    def test_aquisicao_e01_evita_checagem_dupla_de_espaco_e_usa_parent_no_fallback(self):
+        """Confirma callback None quando espaço já foi validado e QMessageBox(self) no fallback de espaço E01."""
+        import tempfile
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as tmp:
+            caminho_e01 = str(Path(tmp) / "imagem_forense.e01")
+            fake = MagicMock()
+            fake.texto_referencia.toPlainText.return_value = ""
+            fake._verificar_pre_extracao_custodia.return_value = ""
+            chk_sha = MagicMock()
+            chk_sha.isChecked.return_value = True
+            fake.chk_hashes = {"SHA-256": chk_sha}
+            fake._raw_metodo_escolhido = "Físico + E01"
+            fake._caminho_audit_log = None
+            fake._raw_caminho_relatorio_auto = None
+
+            callbacks_recebidos = []
+
+            def fake_ewf(*_args, **kwargs):
+                callbacks_recebidos.append(kwargs.get("confirmar_espaco_insuficiente"))
+                raise RuntimeError("interrompido para teste")
+
+            with (
+                patch("extrator.ui.janela_principal.try_acquire_raw_device_lock", return_value=(MagicMock(), "l")),
+                patch("extrator.ui.janela_principal.release_raw_device_lock"),
+                patch("extrator.ui.janela_principal.executar_aquisicao_e01_ewf", side_effect=fake_ewf),
+                patch("extrator.ui.janela_principal.QMessageBox"),
+            ):
+                JanelaHashes._iniciar_raw_hash_elevado(
+                    fake, r"\\.\PhysicalDrive9", caminho_e01, {"caso": "X"}, espaco_ja_validado=True
+                )
+                JanelaHashes._iniciar_raw_hash_elevado(
+                    fake, r"\\.\PhysicalDrive9", caminho_e01, {"caso": "X"}, espaco_ja_validado=False
+                )
+
+            self.assertIsNone(callbacks_recebidos[0])
+            self.assertIsNotNone(callbacks_recebidos[1])
+
+            with patch("extrator.ui.janela_principal.QMessageBox") as mock_msg_cb:
+                callbacks_recebidos[1](1024 * 1024 * 500, 1024 * 1024 * 10)
+                mock_msg_cb.assert_called_once_with(fake)
+
 
 class TestCancelamentoUacERestauracaoHashes(unittest.TestCase):
     """Valida limpeza de UI/pasta temporária no cancelamento UAC (rc <= 32) e restauração de hashes em retornos antecipados."""
