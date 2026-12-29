@@ -409,9 +409,10 @@ def cli_raw_mode_main(argv=None) -> int:
 
     img_out = args.image_out.strip() or None
 
-    # VALIDAÇÃO DE SEGURANÇA: Aborta a operação se o escopo exigido for hardware (PhysicalDrive) em mídia óptica
-    is_hardware_scope = args.device.upper().startswith("\\\\.\\PHYSICALDRIVE")
-    if is_hardware_scope and is_device_cdrom(args.device):
+    # VALIDAÇÃO DE SEGURANÇA: Aborta a operação se o escopo exigido for hardware físico de mídia óptica (\\.\CDROM*).
+    # Mídias ópticas (CD/DVD) devem ser acessadas pelo volume lógico (ex.: \\.\D:).
+    is_optical_hardware_scope = args.device.strip().upper().startswith("\\\\.\\CDROM")
+    if is_optical_hardware_scope:
         payload = {"ok": False,
                    "error": "OPERAÇÃO ABORTADA: A extração física de hardware não é suportada nativamente em mídias ópticas (CD/DVD). O acesso deve ser feito pelo volume lógico."}
         _escrever_json_atomico(out_path, payload, indent=2)

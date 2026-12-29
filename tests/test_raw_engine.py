@@ -10,7 +10,11 @@ import unittest
 from unittest.mock import patch
 
 import tests  # noqa: F401 - garante src/ em sys.path
-from extrator.aquisicao.raw_engine import _escrever_json_atomico, raw_hash_device
+from extrator.aquisicao.raw_engine import (
+    _escrever_json_atomico,
+    cli_raw_mode_main,
+    raw_hash_device,
+)
 
 
 class _FakeRawDevice:
@@ -251,6 +255,63 @@ class TestRawEngineJsonAtomico(unittest.TestCase):
             self.assertEqual(json.loads(destino.read_text(encoding="utf-8")), inicial)
             restantes = [p.name for p in destino.parent.iterdir()]
             self.assertEqual(restantes, ["resultado.json"])
+
+
+class TestRawEngineCliTravaOptica(unittest.TestCase):
+    """Valida a trava de segurança de escopo físico óptico (\\\\.\\CDROM*) em cli_raw_mode_main."""
+
+    def test_cli_raw_aborta_escopo_hardware_optico_cdrom(self):
+        """Passa \\\\.\\CDROM0/cdrom1 ao CLI RAW e garante abortamento imediato com JSON explicativo, sem abrir lock."""
+        for device in (r"\\.\CDROM0", r"  \\.\cdrom1  "):
+            with self.subTest(device=device), tempfile.TemporaryDirectory() as tmp:
+                out_json = Path(tmp) / "resultado.json"
+                with (
+                    patch("extrator.aquisicao.raw_engine.os.name", "nt"),
+                    patch("extrator.aquisicao.raw_engine.try_acquire_raw_device_lock") as mock_lock,
+                    patch("extrator.aquisicao.raw_engine.raw_hash_device") as mock_hash,
+                ):
+                    rc = cli_raw_mode_main(
+                        ["--raw-hash", "--device", device, "--out-json", str(out_json)]
+                    )
+
+                self.assertEqual(rc, 0)
+                mock_lock.assert_not_called()
+                mock_hash.assert_not_called()
+                payload = json.loads(out_json.read_text(encoding="utf-8"))
+                self.assertFalse(payload["ok"])
+                self.assertIn("OPERAÇÃO ABORTADA", payload["error"])
+                self.assertIn("volume lógico", payload["error"])
+
+    def test_cli_raw_permite_volume_logico_optico(self):
+        """Garante que o acesso a mídia óptica via volume lógico (\\\\.\\D:) não é bloqueado pela trava de hardware."""
+        with tempfile.TemporaryDirectory() as tmp:
+            out_json = Path(tmp) / "resultado.json"
+            fake_res = {
+                "device": r"\\.\D:",
+                "bytes_total": 2048,
+                "bytes_read": 2048,
+                "hashes": {"SHA-256": "AA" * 32},
+                "cancelado": False,
+                "erros_io": [],
+                "bytes_zerados": 0,
+            }
+            with (
+                patch("extrator.aquisicao.raw_engine.os.name", "nt"),
+                patch("extrator.aquisicao.raw_engine.try_acquire_raw_device_lock", return_value=(["lock"], "locked")) as mock_lock,
+                patch("extrator.aquisicao.raw_engine.release_raw_device_lock") as mock_release,
+                patch("extrator.aquisicao.raw_engine.raw_hash_device", return_value=fake_res) as mock_hash,
+            ):
+                rc = cli_raw_mode_main(
+                    ["--raw-hash", "--device", r"\\.\D:", "--algos", "SHA-256", "--out-json", str(out_json)]
+                )
+
+            self.assertEqual(rc, 0)
+            mock_lock.assert_called_once_with(r"\\.\D:")
+            mock_hash.assert_called_once()
+            mock_release.assert_called_once_with(["lock"])
+            payload = json.loads(out_json.read_text(encoding="utf-8"))
+            self.assertTrue(payload["ok"])
+            self.assertEqual(payload["result"]["device"], r"\\.\D:")
 
 
 if __name__ == "__main__":
