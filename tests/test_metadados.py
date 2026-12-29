@@ -4,7 +4,7 @@
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, PropertyMock, patch
 import zipfile
 
 import tests  # noqa: F401 - garante src/ em sys.path
@@ -121,6 +121,101 @@ class TestExtensaoOriginalMetadados(unittest.TestCase):
             self.assertNotIn("ADULTERAÇÃO DE EXTENSÃO", relatorio)
             self.assertIn("Autor (Office): Perito Criminal", relatorio)
             self.assertIn("Título Interno (Office): Relatório Final", relatorio)
+
+
+class TestFechamentoHandlesMetadados(unittest.TestCase):
+    def test_pefile_close_chamado_em_sucesso_e_em_excecao(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            arq_exe = Path(tmp) / "teste.exe"
+            arq_exe.write_bytes(b"MZ" + b"\x00" * 64)
+
+            # 1) Caminho de sucesso
+            fake_pe_ok = MagicMock()
+            fake_pe_ok.FILE_HEADER.TimeDateStamp = 1700000000
+            dir_sec = MagicMock(VirtualAddress=0, Size=0)
+            fake_pe_ok.OPTIONAL_HEADER.DATA_DIRECTORY = {4: dir_sec}
+            fake_pe_ok.FileInfo = []
+
+            fake_pefile_mod = MagicMock()
+            fake_pefile_mod.PE.return_value = fake_pe_ok
+            fake_pefile_mod.DIRECTORY_ENTRY = {"IMAGE_DIRECTORY_ENTRY_SECURITY": 4}
+
+            with (
+                patch("extrator.forense.metadados.HAS_PEFILE", True),
+                patch("extrator.forense.metadados.pefile", fake_pefile_mod),
+            ):
+                extras, _, _ = obter_metadados_avancados(
+                    str(arq_exe),
+                    extrair_raw=False,
+                    mime_pre_calculado="application/x-dosexec",
+                )
+            self.assertIn("Data de Compilação (TimeDateStamp):", "\n".join(extras))
+            fake_pe_ok.close.assert_called_once()
+
+            # 2) Caminho de exceção durante leitura do PE
+            fake_pe_err = MagicMock()
+            fake_pe_err.FILE_HEADER.TimeDateStamp = "invalido"
+            fake_pefile_mod.PE.return_value = fake_pe_err
+
+            with (
+                patch("extrator.forense.metadados.HAS_PEFILE", True),
+                patch("extrator.forense.metadados.pefile", fake_pefile_mod),
+            ):
+                obter_metadados_avancados(
+                    str(arq_exe),
+                    extrair_raw=False,
+                    mime_pre_calculado="application/x-dosexec",
+                )
+            fake_pe_err.close.assert_called_once()
+
+    def test_extract_msg_close_chamado_mesmo_quando_leitura_lanca_excecao(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            arq_msg = Path(tmp) / "email.msg"
+            arq_msg.write_bytes(b"\xd0\xcf\x11\xe0" + b"\x00" * 32)
+
+            fake_msg = MagicMock()
+            type(fake_msg).sender = PropertyMock(side_effect=RuntimeError("msg corrompido"))
+            fake_extract_msg = MagicMock()
+            fake_extract_msg.Message.return_value = fake_msg
+
+            with (
+                patch("extrator.forense.metadados.HAS_EXTRACT_MSG", True),
+                patch("extrator.forense.metadados.extract_msg", fake_extract_msg),
+            ):
+                extras, _, _ = obter_metadados_avancados(
+                    str(arq_msg),
+                    extrair_raw=False,
+                    mime_pre_calculado="application/octet-stream",
+                )
+
+            self.assertIn("Erro ao ler metadados do Outlook (.msg)", "\n".join(extras))
+            fake_msg.close.assert_called_once()
+
+    def test_cv2_release_chamado_mesmo_quando_get_lanca_excecao(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            arq_vid = Path(tmp) / "video.mp4"
+            arq_vid.write_bytes(b"\x00" * 32)
+
+            fake_cap = MagicMock()
+            fake_cap.isOpened.return_value = True
+            fake_cap.get.side_effect = RuntimeError("falha opencv")
+            fake_cv2 = MagicMock()
+            fake_cv2.VideoCapture.return_value = fake_cap
+
+            with (
+                patch("extrator.forense.metadados.HAS_PYMEDIAINFO", False),
+                patch("extrator.forense.metadados.HAS_CV2", True),
+                patch("extrator.forense.metadados.cv2", fake_cv2),
+                patch("extrator.forense.metadados.obter_caminho_exiftool", return_value=None),
+            ):
+                extras, _, _ = obter_metadados_avancados(
+                    str(arq_vid),
+                    extrair_raw=False,
+                    mime_pre_calculado="video/mp4",
+                )
+
+            self.assertIn("Erro ao processar estrutura do vídeo com OpenCV", "\n".join(extras))
+            fake_cap.release.assert_called_once()
 
 
 if __name__ == "__main__":

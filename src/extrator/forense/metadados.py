@@ -623,8 +623,9 @@ def obter_metadados_avancados(caminho_arquivo, extrair_raw=False, mime_pre_calcu
         # --- PARTE 1.5: OpenCV Fallback ou Complementar ---
         if not HAS_PYMEDIAINFO or extrair_raw:
             if HAS_CV2:
+                cap = None
                 try:
-                    cap = cv2.VideoCapture(obter_caminho_curto_dos(caminho_arquivo))
+                    cap = cv2.VideoCapture(caminho_arquivo)
                     if cap.isOpened():
                         largura = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
                         altura = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
@@ -657,13 +658,18 @@ def obter_metadados_avancados(caminho_arquivo, extrair_raw=False, mime_pre_calcu
                                     milisegundos = int(round((duracao - int(duracao)) * 1000))
                                     metadados_extras.append(
                                         f"Duração Calculada (via FPS): {int(horas):02d}h{int(mins):02d}min{int(secs):02d},{milisegundos:03d}s")
-                        cap.release()
                     else:
                         if not HAS_PYMEDIAINFO:
                             metadados_extras.append("⚠️ OpenCV falhou ao abrir o vídeo.")
                 except Exception as e:
                     if not HAS_PYMEDIAINFO:
                         metadados_extras.append(f"⚠️ Erro ao processar estrutura do vídeo com OpenCV: {e}")
+                finally:
+                    if cap is not None:
+                        try:
+                            cap.release()
+                        except Exception:
+                            pass
             else:
                 if not HAS_PYMEDIAINFO:
                     metadados_extras.append(
@@ -1066,6 +1072,7 @@ def obter_metadados_avancados(caminho_arquivo, extrair_raw=False, mime_pre_calcu
     # 7. EXECUTÁVEIS E DLLs (.exe, .dll, .sys)
     elif extensao in FORMATOS_EXECUTAVEIS:
         if HAS_PEFILE:
+            pe = None
             try:
                 pe = pefile.PE(caminho_arquivo)
                 if extrair_raw:
@@ -1106,7 +1113,6 @@ def obter_metadados_avancados(caminho_arquivo, extrair_raw=False, mime_pre_calcu
                                         if chave in ['OriginalFilename', 'CompanyName', 'FileDescription']:
                                             metadados_extras.append(f"{chave}: {valor}")
 
-
             except Exception as e:
                 msg_erro = str(e)
 
@@ -1122,6 +1128,12 @@ def obter_metadados_avancados(caminho_arquivo, extrair_raw=False, mime_pre_calcu
                 else:
                     # Se for outro erro de PE, exibe normalmente
                     metadados_extras.append(f"⚠️ Erro ao ler metadados do PE (Executável): {msg_erro}")
+            finally:
+                if pe is not None:
+                    try:
+                        pe.close()
+                    except Exception:
+                        pass
         else:
             metadados_extras.append(
                 "⚠️ Biblioteca ausente: O módulo 'pefile' não foi encontrado. Impossível extrair dados do executável.")
@@ -1166,6 +1178,7 @@ def obter_metadados_avancados(caminho_arquivo, extrair_raw=False, mime_pre_calcu
 
     elif extensao in FORMATOS_EMAIL_MSG:
         if HAS_EXTRACT_MSG:
+            msg = None
             try:
                 msg = extract_msg.Message(caminho_arquivo)
                 extraiu_algo = False
@@ -1188,14 +1201,18 @@ def obter_metadados_avancados(caminho_arquivo, extrair_raw=False, mime_pre_calcu
                     metadados_extras.append(f"Data de Envio (MSG): {msg.date}")
                     extraiu_algo = True
 
-                msg.close()
-
                 if not extraiu_algo:
                     metadados_extras.append(
                         "ℹ️ Propriedades do Outlook (Remetente, Assunto) vazias neste arquivo.")
 
             except Exception as e:
                 metadados_extras.append(f"⚠️ Erro ao ler metadados do Outlook (.msg): {e}")
+            finally:
+                if msg is not None:
+                    try:
+                        msg.close()
+                    except Exception:
+                        pass
         else:
             metadados_extras.append(
                 "⚠️ Biblioteca ausente: O módulo 'extract_msg' não foi encontrado. Impossível ler e-mails nativos do Outlook (.msg).")
