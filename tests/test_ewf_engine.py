@@ -52,7 +52,10 @@ class TestEwfEnginePowerShellEscaping(unittest.TestCase):
         self.assertNotIn('"', cmd)
         self.assertIn(r"& 'C:\Tools$1\ewfverify.exe'", cmd)
         self.assertIn(r"'D:\Caso$2\O''Connor\imagem.e01'", cmd)
-        self.assertIn(r"-FilePath 'D:\Caso$2\O''Connor\imagem.e01.verify_temp.txt'", cmd)
+        self.assertIn(
+            r"StreamWriter('D:\Caso$2\O''Connor\imagem.e01.verify_temp.txt'",
+            cmd,
+        )
 
     def test_montar_script_ps1_ewfacquire_gera_array_com_aspas_simples(self):
         """Valida que o .ps1 do ewfacquire usa array @ewfArgs, preserva acentos em caminhos e normaliza metadados."""
@@ -87,7 +90,7 @@ class TestEwfEnginePowerShellEscaping(unittest.TestCase):
         perito_orig = "Dr. João d'Ávila"
 
         with tempfile.TemporaryDirectory() as tmp:
-            pasta = Path(tmp) / "Pasta $Especial O'Connor"
+            pasta = Path(tmp) / "Pasta [2026] $Especial O'Connor"
             pasta.mkdir(parents=True, exist_ok=True)
 
             # Script Python que atua como um "ewfacquire.exe" falso, salvando sys.argv em JSON
@@ -139,6 +142,11 @@ class TestEwfEnginePowerShellEscaping(unittest.TestCase):
             )
             self.assertEqual(res.returncode, 0, f"STDERR: {res.stderr}\nSTDOUT: {res.stdout}")
             self.assertTrue(argv_json.is_file(), "Script receptor não foi executado pelo PowerShell")
+            self.assertTrue(Path(log_console).is_file(), "Tee-Object falhou ao gravar log em pasta com colchetes")
+            self.assertIn(
+                "ewfacquire: SUCCESS",
+                _decodificar_saida_powershell(Path(log_console).read_bytes()),
+            )
 
             recebidos = json.loads(argv_json.read_text(encoding="utf-8"))
             self.assertEqual(recebidos[recebidos.index("-t") + 1], destino)

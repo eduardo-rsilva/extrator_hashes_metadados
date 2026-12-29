@@ -3,8 +3,10 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 import time
 import unicodedata
+import uuid
 
 from ..caminhos import (
     obter_caminho_curto_dos,
@@ -121,11 +123,14 @@ def _montar_comando_ps_ewfverify(
     caminho_imagem: str,
     caminho_log_temp: str,
 ) -> str:
-    """Monta o comando PowerShell seguro (aspas simples) para executar o ewfverify com Tee-Object."""
+    """Monta comando PowerShell seguro (aspas simples + StreamWriter imune a '['/']') para ewfverify."""
+    log_literal = _formatar_literal_ps(caminho_log_temp)
     return (
-        f"& {_formatar_literal_ps(caminho_ewfverify)} "
-        f"-d md5,sha256 {_formatar_arg_nativo_ps(caminho_imagem)} "
-        f"| Tee-Object -FilePath {_formatar_literal_ps(caminho_log_temp)}"
+        f"$ewfLogSw = New-Object System.IO.StreamWriter({log_literal}, $false, [System.Text.Encoding]::UTF8); "
+        f"try {{ & {_formatar_literal_ps(caminho_ewfverify)} "
+        f"-d md5,sha256 {_formatar_arg_nativo_ps(caminho_imagem)} 2>&1 "
+        "| ForEach-Object { $l = if ($null -ne $_) { $_.ToString() } else { '' }; Write-Output $l; $ewfLogSw.WriteLine($l) } "
+        "} finally { $ewfLogSw.Close() }"
     )
 
 
@@ -172,10 +177,16 @@ def _montar_script_ps1_ewfacquire(
     args.append(device_path)
 
     args_ps = ", ".join(_formatar_arg_nativo_ps(arg) for arg in args)
+    log_literal = _formatar_literal_ps(caminho_log_temp)
     return (
         f"$ewfArgs = @({args_ps})\n"
-        f"& {_formatar_literal_ps(caminho_ewf)} @ewfArgs 2>&1 "
-        f"| Tee-Object -FilePath {_formatar_literal_ps(caminho_log_temp)}\n"
+        f"$ewfLogSw = New-Object System.IO.StreamWriter({log_literal}, $false, [System.Text.Encoding]::UTF8)\n"
+        "try {\n"
+        f"    & {_formatar_literal_ps(caminho_ewf)} @ewfArgs 2>&1 "
+        "| ForEach-Object { $l = if ($null -ne $_) { $_.ToString() } else { '' }; Write-Output $l; $ewfLogSw.WriteLine($l) }\n"
+        "} finally {\n"
+        "    $ewfLogSw.Close()\n"
+        "}\n"
         "exit $LASTEXITCODE\n"
     )
 
@@ -190,8 +201,8 @@ def verificar_integridade_automatica(caminho_imagem_e01, hash_sha256_log, on_tic
     caminho_limpo = obter_caminho_curto_dos(caminho_imagem_e01)
     comando_str = f'"{caminho_ewfverify}" -d md5,sha256 "{caminho_limpo}"'
 
-    # Arquivo temporário para guardar a saída do terminal
-    caminho_log_temp = caminho_limpo + ".verify_temp.txt"
+    # Arquivo temporário em %TEMP% com nome ASCII/UUID (imune a colchetes '[', ']' e MAX_PATH do destino)
+    caminho_log_temp = os.path.join(tempfile.gettempdir(), f"ers_ewf_verify_{uuid.uuid4().hex}.txt")
 
     # O Tee-Object joga a saída na tela do PowerShell e salva no arquivo simultaneamente
     comando_ps = _montar_comando_ps_ewfverify(caminho_ewfverify, caminho_limpo, caminho_log_temp)
@@ -216,12 +227,6 @@ def verificar_integridade_automatica(caminho_imagem_e01, hash_sha256_log, on_tic
                 raw_bytes = f.read()
                 saida_terminal = _decodificar_saida_powershell(raw_bytes)
 
-            # Apaga o arquivo temporário silenciosamente
-            try:
-                os.remove(caminho_log_temp)
-            except Exception:
-                pass
-
         match = re.search(r"SHA256 hash calculated over data:\s+([a-fA-F0-9]{64})", saida_terminal, re.IGNORECASE)
         match_md5 = re.search(r"MD5 hash calculated over data:\s+([a-fA-F0-9]{32})", saida_terminal, re.IGNORECASE)
 
@@ -239,6 +244,12 @@ def verificar_integridade_automatica(caminho_imagem_e01, hash_sha256_log, on_tic
 
     except Exception as e:
         return False, f"   ⚠️ Erro crítico na execução do ewfverify: {e}"
+    finally:
+        if os.path.exists(caminho_log_temp):
+            try:
+                os.remove(caminho_log_temp)
+            except Exception:
+                pass
 
 
 def executar_aquisicao_e01_ewf(
@@ -300,12 +311,12 @@ def executar_aquisicao_e01_ewf(
     # Criamos o caminho do log baseado no caminho de destino
     caminho_log_ewf = f"{caminho_destino}.ewf.log"
 
-    # ---> MELHORIA AV-FRIENDLY: CAPTURA DO TERMINAL (TEXTO PURO) <---
-    caminho_log_temp = f"{caminho_destino}.ewf_console.txt"
-
-    # Cria um script .ps1 temporário em texto claro com literais em aspas simples.
-    # Isso evita heurísticas de ofuscação em Antivírus e impede expansão de $/crase pelo PowerShell.
-    caminho_script_ps1 = f"{caminho_destino}.ewf_runner.ps1"
+    # ---> MELHORIA AV-FRIENDLY: CAPTURA DO TERMINAL E RUNNER EM %TEMP% (ASCII/UUID) <---
+    # Ficar em %TEMP% com nome UUID evita colchetes '[', ']' do destino no Tee-Object e evita MAX_PATH.
+    token_temp = uuid.uuid4().hex
+    pasta_temp = tempfile.gettempdir()
+    caminho_log_temp = os.path.join(pasta_temp, f"ers_ewf_console_{token_temp}.txt")
+    caminho_script_ps1 = os.path.join(pasta_temp, f"ers_ewf_runner_{token_temp}.ps1")
 
     conteudo_ps1 = _montar_script_ps1_ewfacquire(
         caminho_ewf=str(caminho_ewf_norm),
@@ -340,48 +351,48 @@ def executar_aquisicao_e01_ewf(
 
     creationflags = 0x08000000 if os.name == 'nt' else 0
 
-    # CORREÇÃO 2: Usa Popen em vez de run para não bloquear o Python
-    processo = subprocess.Popen(ps_cmd, creationflags=creationflags)
-
-    # CORREÇÃO 3: O "Pulmão" da Interface. Mantém o PySide vivo e clicável.
-    while processo.poll() is None:
-        if on_tick is not None:
-            on_tick()
-        time.sleep(0.1)  # Pausa rápida para não fritar o processador (CPU)
-
     erro_detalhado = ""
     foi_abortado = False
     sucesso_confirmado = False  # <--- NOVA TRAVA: Confirmação estrita de sucesso
 
-    # Tenta ler o arquivo temporário de log do console para exibir ao perito caso o programa falhe
-    if os.path.exists(caminho_log_temp):
-        try:
-            with open(caminho_log_temp, "rb") as f_temp:
-                raw_bytes = f_temp.read()
-                saida_texto = _decodificar_saida_powershell(raw_bytes)
+    try:
+        # CORREÇÃO 2: Usa Popen em vez de run para não bloquear o Python
+        processo = subprocess.Popen(ps_cmd, creationflags=creationflags)
 
-                linhas = [l.strip() for l in saida_texto.splitlines() if l.strip()]
+        # CORREÇÃO 3: O "Pulmão" da Interface. Mantém o PySide vivo e clicável.
+        while processo.poll() is None:
+            if on_tick is not None:
+                on_tick()
+            time.sleep(0.1)  # Pausa rápida para não fritar o processador (CPU)
 
-                # Procura a assinatura explícita de conclusão do ewfacquire nas últimas linhas
-                if any("SUCCESS" in l.upper() or "COMPLETED" in l.upper() for l in linhas[-15:]):
-                    sucesso_confirmado = True
+        # Tenta ler o arquivo temporário de log do console para exibir ao perito caso o programa falhe
+        if os.path.exists(caminho_log_temp):
+            try:
+                with open(caminho_log_temp, "rb") as f_temp:
+                    raw_bytes = f_temp.read()
+                    saida_texto = _decodificar_saida_powershell(raw_bytes)
 
-                if linhas and any("Status: at" in l for l in linhas[-5:]):
-                    foi_abortado = True
+                    linhas = [l.strip() for l in saida_texto.splitlines() if l.strip()]
 
-                if linhas:
-                    # Aumentamos para 10 linhas para garantir leitura total
-                    erro_detalhado = "\n".join(linhas[-10:])
-            os.remove(caminho_log_temp)
-        except Exception:
-            pass
+                    # Procura a assinatura explícita de conclusão do ewfacquire nas últimas linhas
+                    if any("SUCCESS" in l.upper() or "COMPLETED" in l.upper() for l in linhas[-15:]):
+                        sucesso_confirmado = True
 
-    # Apaga o script .ps1 temporário
-    if os.path.exists(caminho_script_ps1):
-        try:
-            os.remove(caminho_script_ps1)
-        except Exception:
-            pass
+                    if linhas and any("Status: at" in l for l in linhas[-5:]):
+                        foi_abortado = True
+
+                    if linhas:
+                        # Aumentamos para 10 linhas para garantir leitura total
+                        erro_detalhado = "\n".join(linhas[-10:])
+            except Exception:
+                pass
+    finally:
+        for arq_tmp in (caminho_log_temp, caminho_script_ps1):
+            if os.path.exists(arq_tmp):
+                try:
+                    os.remove(arq_tmp)
+                except Exception:
+                    pass
 
     # NOVA VALIDAÇÃO DE AÇO: Não confiamos apenas no returncode = 0.
     # Se retornou 0 mas o arquivo de log não registrou a palavra "SUCCESS", a janela foi morta prematuramente.
