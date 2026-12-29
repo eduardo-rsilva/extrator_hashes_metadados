@@ -324,6 +324,54 @@ class TestResilienciaParsersMetadados(unittest.TestCase):
             self.assertIn("Canais de Áudio: 6 / 2 canais", relatorio)
             self.assertIn("Sample Rate: 48000Hz", relatorio)
 
+    def test_extrai_coordenadas_gpx_wpt_trkpt_rtept_e_kml_com_deduplicacao(self):
+        """Valida extração de coordenadas GPS em arquivos GPX (wpt/trkpt/rtept) e KML (coordinates) sem duplicatas."""
+        gpx_xml = (
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<gpx version="1.1" creator="Teste" xmlns="http://www.topografix.com/GPX/1/1">'
+            '  <wpt lat="-23.550520" lon="-46.633308"><name>Ponto 1</name></wpt>'
+            '  <trk><trkseg>'
+            '    <trkpt lat="-23.550520" lon="-46.633308"></trkpt>'
+            '    <trkpt lat="-23.561414" lon="-46.655881"></trkpt>'
+            '    <trkpt lat="invalido" lon="-46.0"></trkpt>'
+            '  </trkseg></trk>'
+            '  <rte><rtept lat="-22.906847" lon="-43.172896"></rtept></rte>'
+            '</gpx>'
+        )
+        kml_xml = (
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<kml xmlns="http://www.opengis.net/kml/2.2"><Document><Placemark><Point>'
+            '  <coordinates>-46.633308,-23.550520,0 -46.633308,-23.550520,0</coordinates>'
+            '</Point></Placemark></Document></kml>'
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            arq_gpx = Path(tmp) / "trilha.gpx"
+            arq_gpx.write_text(gpx_xml, encoding="utf-8")
+
+            extras_gpx, _, _ = obter_metadados_avancados(
+                str(arq_gpx),
+                extrair_raw=True,
+                mime_pre_calculado="application/gpx+xml",
+            )
+            rel_gpx = "\n".join(extras_gpx)
+            self.assertIn("📍 GPS (Latitude, Longitude): -23.550520, -46.633308", rel_gpx)
+            self.assertIn("📍 GPS (Latitude, Longitude): -23.561414, -46.655881", rel_gpx)
+            self.assertIn("📍 GPS (Latitude, Longitude): -22.906847, -43.172896", rel_gpx)
+            self.assertIn("Total exato de vértices/pontos únicos mapeados: 3", rel_gpx)
+            self.assertIn("Total de coordenadas únicas extraídas: 3", rel_gpx)
+
+            arq_kml = Path(tmp) / "ponto.kml"
+            arq_kml.write_text(kml_xml, encoding="utf-8")
+            extras_kml, _, _ = obter_metadados_avancados(
+                str(arq_kml),
+                extrair_raw=False,
+                mime_pre_calculado="application/vnd.google-earth.kml+xml",
+            )
+            rel_kml = "\n".join(extras_kml)
+            self.assertIn("📍 GPS (Latitude, Longitude): -23.550520, -46.633308", rel_kml)
+            self.assertIn("Total exato de vértices/pontos únicos mapeados: 1", rel_kml)
+
 
 if __name__ == "__main__":
     unittest.main()

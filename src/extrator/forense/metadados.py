@@ -149,7 +149,7 @@ def obter_metadados_avancados(caminho_arquivo, extrair_raw=False, mime_pre_calcu
                 'audio/mpeg': ['mp3'],
                 'audio/x-wav': ['wav'],
                 'application/pdf': ['pdf'],
-                'application/zip': ['zip', 'docx', 'xlsx', 'pptx', 'apk'],
+                'application/zip': ['zip', 'docx', 'xlsx', 'pptx', 'apk', 'kmz'],
                 'application/x-rar': ['rar'],
                 'application/x-7z-compressed': ['7z'],
                 'application/x-dosexec': ['exe', 'dll', 'sys'],
@@ -157,6 +157,11 @@ def obter_metadados_avancados(caminho_arquivo, extrair_raw=False, mime_pre_calcu
                 'application/vnd.ms-excel': ['xls'],
                 'application/vnd.ms-powerpoint': ['ppt'],
                 'text/plain': ['txt', 'csv', 'json', 'py', 'js', 'html', 'log'],
+                'text/xml': ['xml', 'kml', 'gpx'],
+                'application/xml': ['xml', 'kml', 'gpx'],
+                'application/vnd.google-earth.kml+xml': ['kml'],
+                'application/vnd.google-earth.kmz': ['kmz'],
+                'application/gpx+xml': ['gpx'],
                 # Inclusão dos tipos MIME específicos de OpenXML (para versões mais recentes do libmagic)
                 'application/vnd.openxmlformats-officedocument.wordprocessingml.document': ['docx'],
                 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': ['xlsx'],
@@ -1375,7 +1380,7 @@ def obter_metadados_avancados(caminho_arquivo, extrair_raw=False, mime_pre_calcu
             metadados_extras.append(
                 "ℹ️ O arquivo foi analisado com sucesso, mas não contém metadados de autoria ou duração legíveis.")
 
-    # 10. ARQUIVOS GEOGRÁFICOS (KML e KMZ)
+    # 10. ARQUIVOS GEOGRÁFICOS (KML, KMZ e GPX)
     elif extensao in FORMATOS_KML:
         try:
             # --- NOVO BLOCO PARA SUPORTE A KMZ ---
@@ -1400,48 +1405,55 @@ def obter_metadados_avancados(caminho_arquivo, extrair_raw=False, mime_pre_calcu
                 pontos_encontrados = 0
                 pontos_vistos = set()  # Controle para ignorar pontos repetidos
 
-                # Itera ignorando namespaces dinâmicos (que variam muito em KMLs)
+                def _registrar_ponto_geo(lat_val: float, lon_val: float) -> None:
+                    nonlocal pontos_encontrados
+                    if not (-90.0 <= lat_val <= 90.0 and -180.0 <= lon_val <= 180.0):
+                        return
+                    str_ponto = f"{lat_val:.6f},{lon_val:.6f}"
+                    if str_ponto not in pontos_vistos:
+                        pontos_vistos.add(str_ponto)
+                        pontos_encontrados += 1
+                        metadados_extras.append(
+                            f"📍 GPS (Latitude, Longitude): {lat_val:.6f}, {lon_val:.6f}")
+                        link_maps = f"https://www.google.com/maps/search/?api=1&query={lat_val:.6f},{lon_val:.6f}"
+                        metadados_extras.append(f"   ↳ Visualizar no Mapa: {link_maps}")
+
+                # Itera ignorando namespaces dinâmicos (que variam em KML e GPX)
                 for elem in root.iter():
-                    tag_name = elem.tag.split('}')[-1] if '}' in elem.tag else elem.tag
+                    tag_name = (elem.tag.split('}')[-1] if '}' in elem.tag else elem.tag).lower()
 
                     if tag_name == 'coordinates' and elem.text:
-                        # Em KML, múltiplas coordenadas num polígono são separadas por espaço
+                        # Em KML, múltiplas coordenadas num polígono são separadas por espaço (lon,lat[,alt])
                         coords = elem.text.strip().split()
-
                         for coord in coords:
                             partes = coord.split(',')
                             if len(partes) >= 2:
                                 try:
-                                    # O padrão KML inverte a ordem: Longitude primeiro, Latitude depois
                                     lon = float(partes[0])
                                     lat = float(partes[1])
-
-                                    # Cria uma string padronizada do ponto para checar duplicatas
-                                    str_ponto = f"{lat:.6f},{lon:.6f}"
-
-                                    # Só adiciona se o ponto for inédito neste arquivo
-                                    if str_ponto not in pontos_vistos:
-                                        pontos_vistos.add(str_ponto)
-                                        pontos_encontrados += 1
-
-                                        # Vai TUDO para o relatório e para a memória
-                                        metadados_extras.append(
-                                            f"📍 GPS (Latitude, Longitude): {lat:.6f}, {lon:.6f}")
-                                        link_maps = f"https://www.google.com/maps/search/?api=1&query={lat:.6f},{lon:.6f}"
-                                        metadados_extras.append(f"   ↳ Visualizar no Mapa: {link_maps}")
+                                    _registrar_ponto_geo(lat, lon)
                                 except ValueError:
                                     pass
+                    elif tag_name in ('wpt', 'trkpt', 'rtept'):
+                        # Em GPX, coordenadas ficam nos atributos lat/lon das tags wpt, trkpt e rtept
+                        lat_attr = elem.attrib.get('lat')
+                        lon_attr = elem.attrib.get('lon')
+                        if lat_attr is not None and lon_attr is not None:
+                            try:
+                                _registrar_ponto_geo(float(lat_attr), float(lon_attr))
+                            except ValueError:
+                                pass
 
                 if pontos_encontrados == 0:
                     metadados_extras.append(
-                        "ℹ️ Nenhuma coordenada geográfica (Point/coordinates) encontrada na estrutura deste arquivo.")
+                        "ℹ️ Nenhuma coordenada geográfica (Point/coordinates ou GPX wpt/trkpt/rtept) encontrada na estrutura deste arquivo.")
                 else:
                     # Um aviso amigável indicando quantos vértices compõem a área geométrica
                     metadados_extras.append(
                         f"\n🗺️ Total exato de vértices/pontos únicos mapeados: {pontos_encontrados}")
 
                 if extrair_raw:
-                    raw_dump.append("\n=== KML/KMZ (RAW) ===")
+                    raw_dump.append("\n=== KML/KMZ/GPX (RAW) ===")
                     raw_dump.append(f"Total de coordenadas únicas extraídas: {pontos_encontrados}")
 
         except zipfile.BadZipFile:
@@ -1449,7 +1461,7 @@ def obter_metadados_avancados(caminho_arquivo, extrair_raw=False, mime_pre_calcu
                 "⚠️ Erro ao ler KMZ: O arquivo está corrompido ou não é um pacote ZIP válido.")
         except ET.ParseError:
             metadados_extras.append(
-                "⚠️ Erro ao ler KML/KMZ: A estrutura XML do arquivo está malformada ou corrompida.")
+                "⚠️ Erro ao ler KML/KMZ/GPX: A estrutura XML do arquivo está malformada ou corrompida.")
         except Exception as e:
             metadados_extras.append(f"⚠️ Erro ao extrair dados do arquivo geográfico: {e}")
 
