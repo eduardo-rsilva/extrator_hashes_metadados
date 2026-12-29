@@ -428,5 +428,83 @@ class TestPosAquisicaoE01(unittest.TestCase):
             self.assertIn("BB" * 32, arq_audit.read_text(encoding="utf-8"))
 
 
+class TestCancelamentoUacERestauracaoHashes(unittest.TestCase):
+    """Valida limpeza de UI/pasta temporária no cancelamento UAC (rc <= 32) e restauração de hashes em retornos antecipados."""
+
+    def test_falha_uac_rc_menor_igual_32_desabilita_cancelar_reseta_label_restaura_hashes_e_limpa_temp(self):
+        """Simula cancelamento UAC (rc=0) no helper RAW e verifica limpeza completa de botões, rótulo, hashes e pasta temp."""
+        from pathlib import Path
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            pasta_temp_raw = Path(tmp) / "ERS_IC_NIC_RAW_teste"
+            pasta_temp_raw.mkdir()
+            out_json = str(pasta_temp_raw / "resultado.json")
+            prog_json = str(pasta_temp_raw / "progresso.json")
+            cancel_flag = str(pasta_temp_raw / "CANCELAR.flag")
+
+            fake = MagicMock()
+            fake.texto_referencia.toPlainText.return_value = ""
+            fake._verificar_pre_extracao_custodia.return_value = ""
+            chk_sha256 = MagicMock()
+            chk_sha256.isChecked.return_value = True
+            fake.chk_hashes = {"SHA-256": chk_sha256}
+            fake._temp_paths_raw.return_value = (out_json, prog_json, cancel_flag)
+
+            with (
+                patch("extrator.ui.janela_principal.try_acquire_raw_device_lock", return_value=(["lock"], "locked")),
+                patch("extrator.ui.janela_principal.release_raw_device_lock"),
+                patch("extrator.ui.janela_principal.run_raw_helper_elevated", return_value=0),
+                patch("extrator.ui.janela_principal.QMessageBox.warning") as mock_warn,
+            ):
+                JanelaHashes._iniciar_raw_hash_elevado(
+                    fake,
+                    r"\\.\PhysicalDrive9",
+                    caminho_imagem="",
+                )
+
+            self.assertIsNone(fake._raw_cancel_flag)
+            fake.btn_cancelar.setEnabled.assert_any_call(False)
+            self.assertEqual(fake.btn_cancelar.setEnabled.call_args.args, (False,))
+            fake.lbl_progresso_total.setText.assert_any_call("Progresso Total (Arquivos):")
+            fake._restaurar_hashes_anteriores.assert_called_once()
+            fake.destravar_interface.assert_called_once()
+            self.assertFalse(pasta_temp_raw.exists(), "Pasta temporária RAW deveria ter sido removida")
+            mock_warn.assert_called_once()
+
+    def test_retornos_antecipados_em_processar_arquivos_restauram_hashes_anteriores(self):
+        """Valida que cancelar no prompt de histórico ou selecionar pasta vazia chama _restaurar_hashes_anteriores()."""
+        # 1) Pasta vazia (total_arquivos == 0)
+        fake_vazio = MagicMock()
+        fake_vazio._verificar_pre_extracao_custodia.return_value = ""
+        fake_vazio.chk_hashes = {}
+        fake_vazio._relatorio_memoria = ["cabecalho"]
+        fake_vazio._erros_varredura_recentes = []
+
+        with patch("extrator.ui.janela_principal.inicializar_mimetypes"):
+            JanelaHashes.processar_arquivos(fake_vazio, [], caminhos_iniciais=[r"C:\PastaVazia"])
+
+        fake_vazio._restaurar_hashes_anteriores.assert_called_once()
+
+        # 2) Cancelamento no prompt de resultados anteriores
+        fake_cancel = MagicMock()
+        fake_cancel._verificar_pre_extracao_custodia.return_value = ""
+        fake_cancel.chk_hashes = {}
+        fake_cancel._relatorio_memoria = ["cabecalho", "resultado anterior"]
+
+        btn_add, btn_limpar, btn_cancelar = object(), object(), object()
+        fake_msg = MagicMock()
+        fake_msg.addButton.side_effect = [btn_add, btn_limpar, btn_cancelar]
+        fake_msg.clickedButton.return_value = btn_cancelar
+
+        with (
+            patch("extrator.ui.janela_principal.inicializar_mimetypes"),
+            patch("extrator.ui.janela_principal.QMessageBox", return_value=fake_msg),
+        ):
+            JanelaHashes.processar_arquivos(fake_cancel, [r"C:\arq.txt"])
+
+        fake_cancel._restaurar_hashes_anteriores.assert_called_once()
+
+
 if __name__ == "__main__":
     unittest.main()

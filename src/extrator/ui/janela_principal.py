@@ -2232,6 +2232,7 @@ class JanelaHashes(UiClassicaMixin, UiModernaMixin, QWidget):
 
         algos = [algo for algo, chk in self.chk_hashes.items() if chk.isChecked()]
         if not algos:
+            self._restaurar_hashes_anteriores()
             QMessageBox.warning(self, "Algoritmos", "Selecione ao menos um algoritmo de hash.")
             return
 
@@ -2289,6 +2290,7 @@ class JanelaHashes(UiClassicaMixin, UiModernaMixin, QWidget):
                 msg_box.exec()
 
                 if msg_box.clickedButton() == btn_cancelar:
+                    self._restaurar_hashes_anteriores()
                     return
 
                 # Registra o aviso rapidamente no painel traseiro
@@ -2594,8 +2596,14 @@ class JanelaHashes(UiClassicaMixin, UiModernaMixin, QWidget):
 
         if rc <= 32:
             self._raw_cancel_flag = None
+            self.btn_cancelar.setEnabled(False)
+            self.lbl_progresso_total.setText("Progresso Total (Arquivos):")
             self._desativar_modo_admin_visual()
             self.destravar_interface()
+            self._restaurar_hashes_anteriores()
+            pasta_temp_raw = os.path.dirname(out_json)
+            if pasta_temp_raw and os.path.isdir(pasta_temp_raw):
+                shutil.rmtree(pasta_temp_raw, ignore_errors=True)
             if rc == 5:
                 QMessageBox.critical(self, "Acesso Negado", "Falta de privilégios de administrador (Código 5).")
             elif rc == 1223 or rc == 0:
@@ -3897,6 +3905,7 @@ class JanelaHashes(UiClassicaMixin, UiModernaMixin, QWidget):
             msg_box.exec()
 
             if msg_box.clickedButton() == btn_cancelar:
+                self._restaurar_hashes_anteriores()
                 return
             elif msg_box.clickedButton() == btn_limpar:
                 self.texto_saida.clear()
@@ -3926,6 +3935,7 @@ class JanelaHashes(UiClassicaMixin, UiModernaMixin, QWidget):
 
             scrollbar = self.texto_saida.verticalScrollBar()
             scrollbar.setValue(scrollbar.maximum())
+            self._restaurar_hashes_anteriores()
             return
 
         self.travar_interface()
