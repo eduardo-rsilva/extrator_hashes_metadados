@@ -86,6 +86,82 @@ CloseHandle = kernel32_le.CloseHandle
 CloseHandle.argtypes = [wintypes.HANDLE]
 CloseHandle.restype = wintypes.BOOL
 
+WAIT_OBJECT_0 = 0x00000000
+STILL_ACTIVE = 259
+SEE_MASK_NOCLOSEPROCESS = 0x00000040
+
+WaitForSingleObject = kernel32_le.WaitForSingleObject
+WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+WaitForSingleObject.restype = wintypes.DWORD
+
+GetExitCodeProcess = kernel32_le.GetExitCodeProcess
+GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+GetExitCodeProcess.restype = wintypes.BOOL
+
+
+class SHELLEXECUTEINFOW(ctypes.Structure):
+    """Estrutura Win32 SHELLEXECUTEINFOW (112 bytes em x64) para ShellExecuteExW com handle de processo."""
+
+    _fields_ = [
+        ("cbSize", wintypes.DWORD),
+        ("fMask", wintypes.ULONG),
+        ("hwnd", wintypes.HWND),
+        ("lpVerb", wintypes.LPCWSTR),
+        ("lpFile", wintypes.LPCWSTR),
+        ("lpParameters", wintypes.LPCWSTR),
+        ("lpDirectory", wintypes.LPCWSTR),
+        ("nShow", ctypes.c_int),
+        ("hInstApp", wintypes.HINSTANCE),
+        ("lpIDList", wintypes.LPVOID),
+        ("lpClass", wintypes.LPCWSTR),
+        ("hkeyClass", wintypes.HKEY),
+        ("dwHotKey", wintypes.DWORD),
+        ("hIconOrMonitor", wintypes.HANDLE),
+        ("hProcess", wintypes.HANDLE),
+    ]
+
+
+shell32_le = ctypes.WinDLL("shell32", use_last_error=True)
+ShellExecuteExW = shell32_le.ShellExecuteExW
+ShellExecuteExW.argtypes = [ctypes.POINTER(SHELLEXECUTEINFOW)]
+ShellExecuteExW.restype = wintypes.BOOL
+
+
+class ProcessoHelperWin32:
+    """Monitora o ciclo de vida do processo auxiliar RAW (Popen ou handle hProcess do ShellExecuteExW)."""
+
+    def __init__(self, *, popen=None, h_process=None):
+        self._popen = popen
+        self._h_process = h_process if h_process else None
+
+    def ja_encerrou(self) -> bool:
+        """Retorna True se o processo filho monitorado já tiver encerrado."""
+        if self._popen is not None:
+            return self._popen.poll() is not None
+        if self._h_process:
+            return WaitForSingleObject(self._h_process, 0) == WAIT_OBJECT_0
+        return False
+
+    def obter_codigo_saida(self):
+        """Retorna o código de saída do processo encerrado (ou None se indisponível/ativo)."""
+        if self._popen is not None:
+            return self._popen.poll()
+        if self._h_process:
+            codigo = wintypes.DWORD(0)
+            if GetExitCodeProcess(self._h_process, ctypes.byref(codigo)):
+                if codigo.value != STILL_ACTIVE:
+                    return int(codigo.value)
+        return None
+
+    def fechar(self) -> None:
+        """Fecha o handle Win32 hProcess de forma idempotente."""
+        if self._h_process:
+            try:
+                CloseHandle(self._h_process)
+            except Exception:
+                pass
+            self._h_process = None
+
 DeviceIoControl = kernel32_le.DeviceIoControl
 DeviceIoControl.argtypes = [
     wintypes.HANDLE, wintypes.DWORD,

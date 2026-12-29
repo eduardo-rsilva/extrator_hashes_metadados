@@ -2672,6 +2672,10 @@ class JanelaHashes(UiClassicaMixin, UiModernaMixin, QWidget):
         self.btn_cancelar.setText("CANCELAR PROCESSAMENTO")
         self.btn_cancelar.setEnabled(True)
 
+        self._fechar_monitor_raw()
+        self._raw_helper_morto_ticks = 0
+        process_out = {}
+
         rc = run_raw_helper_elevated(
             device_path=device_path,
             algos=algos,
@@ -2679,10 +2683,14 @@ class JanelaHashes(UiClassicaMixin, UiModernaMixin, QWidget):
             out_json_path=out_json,
             progress_json_path=progress_json,
             cancel_flag_path=cancel_flag,
-            image_out_path=caminho_imagem
+            image_out_path=caminho_imagem,
+            process_out=process_out,
         )
 
         if rc <= 32:
+            monitor_falha = process_out.get("monitor")
+            if monitor_falha is not None:
+                monitor_falha.fechar()
             self._raw_cancel_flag = None
             self.btn_cancelar.setEnabled(False)
             self.lbl_progresso_total.setText("Progresso Total (Arquivos):")
@@ -2701,10 +2709,22 @@ class JanelaHashes(UiClassicaMixin, UiModernaMixin, QWidget):
                                     f"Falha ao iniciar o helper RAW como administrador. Código retornado: {rc}")
             return
 
+        self._raw_process_monitor = process_out.get("monitor")
         self._raw_tempo_inicio = time.time()
         self._raw_timer = QTimer(self)
         self._raw_timer.timeout.connect(self._poll_raw_hash_status)
         self._raw_timer.start(INTERVALO_ATUALIZACAO_BARRA_PREVISAO_PROGRESSO_TOTAL * 1000)
+
+    def _fechar_monitor_raw(self):
+        """Fecha com segurança o handle Win32/Popen do processo auxiliar RAW, se existir."""
+        monitor = getattr(self, "_raw_process_monitor", None)
+        if monitor is not None:
+            try:
+                monitor.fechar()
+            except Exception:
+                pass
+            self._raw_process_monitor = None
+        self._raw_helper_morto_ticks = 0
 
     def _poll_raw_hash_status(self):
         QApplication.processEvents()  # Permite que o programa registre o clique no botão "Cancelar"
@@ -2897,6 +2917,7 @@ class JanelaHashes(UiClassicaMixin, UiModernaMixin, QWidget):
             self._salvar_relatorio_automatico()
 
             # --- LIMPEZA DO DIRETÓRIO TEMPORÁRIO ---
+            self._fechar_monitor_raw()
             self._raw_cancel_flag = None
             try:
                 diretorio_temp = os.path.dirname(self._raw_out_json)
@@ -2908,6 +2929,49 @@ class JanelaHashes(UiClassicaMixin, UiModernaMixin, QWidget):
                 if DEBUG_MESSAGES:
                     print(f"[DEBUG] Falha ao tentar apagar diretório temporário: {e}")
             # ---------------------------------------------
+            return
+
+        # 3) Detecção de encerramento abrupto do helper elevado sem gravar resultado.json
+        # Só roda se resultado.json NÃO existir, com 1 tick de folga para evitar corrida de rename atômico.
+        monitor = getattr(self, "_raw_process_monitor", None)
+        if monitor is not None and monitor.ja_encerrou():
+            self._raw_helper_morto_ticks = getattr(self, "_raw_helper_morto_ticks", 0) + 1
+            if self._raw_helper_morto_ticks < 2:
+                return
+
+            if hasattr(self, "_raw_timer") and self._raw_timer is not None:
+                self._raw_timer.stop()
+
+            codigo_saida = monitor.obter_codigo_saida()
+            self._fechar_monitor_raw()
+            self.btn_cancelar.setEnabled(False)
+
+            str_codigo = str(codigo_saida) if codigo_saida is not None else "desconhecido"
+            self.texto_saida.append("\n=== RESULTADO RAW ===")
+            self.texto_saida.append(
+                f"❌ ERRO CRÍTICO: O processo auxiliar elevado (RAW) foi encerrado inesperadamente "
+                f"antes de concluir a operação (Código de saída: {str_codigo})."
+            )
+            self.texto_saida.append(
+                "   ↳ Possíveis causas: encerramento manual no Gerenciador de Tarefas, "
+                "bloqueio por Antivírus/EDR ou falha crítica do dispositivo.\n"
+            )
+
+            self._desativar_modo_admin_visual()
+            self.destravar_interface()
+            self._restaurar_hashes_anteriores()
+            self.barra_arquivo.setValue(0)
+            self.barra_total.setValue(0)
+            self.lbl_progresso_arquivo.setText("Progresso do Arquivo Atual: Cancelado / Erro")
+            self.lbl_progresso_total.setText("Progresso RAW - Cancelado / Erro")
+
+            self._raw_cancel_flag = None
+            try:
+                diretorio_temp = os.path.dirname(self._raw_out_json)
+                if diretorio_temp and os.path.exists(diretorio_temp):
+                    shutil.rmtree(diretorio_temp, ignore_errors=True)
+            except Exception:
+                pass
 
     def acao_cancelar(self):
         self.cancelar_operacao = True
@@ -3163,6 +3227,8 @@ class JanelaHashes(UiClassicaMixin, UiModernaMixin, QWidget):
             self.salvar_estado_atual()
 
         # --- LIMPEZA DE RASTROS AO FECHAR ---
+        if hasattr(self, '_fechar_monitor_raw'):
+            self._fechar_monitor_raw()
         if hasattr(self, 'limpar_arquivos_temporarios'):
             self.limpar_arquivos_temporarios()
 

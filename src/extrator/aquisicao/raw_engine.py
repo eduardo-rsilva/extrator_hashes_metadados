@@ -19,8 +19,12 @@ from ..constantes import INTERVALO_ATUALIZACAO_BARRA_PREVISAO_PROGRESSO_TOTAL
 from ..forense.hashing import finalize_hashes, init_hash_objects, parse_algos_csv
 from .win32_raw import (
     CloseHandle,
+    ProcessoHelperWin32,
     ReadFile,
+    SEE_MASK_NOCLOSEPROCESS,
+    SHELLEXECUTEINFOW,
     SetFilePointerEx,
+    ShellExecuteExW,
     device_get_length_bytes,
     is_device_cdrom,
     is_elevated,
@@ -309,8 +313,13 @@ def _build_runas_command_args(params_list: list[str]) -> str:
     return subprocess.list2cmdline([str(item) for item in params_list])
 
 
-def relancar_elevado(params_list: list[str]) -> int:
-    # Retorna o código rc inteiro, em vez de um booleano (rc > 32)
+def relancar_elevado_com_handle(params_list: list[str]) -> tuple[int, ProcessoHelperWin32 | None]:
+    """Relança o helper RAW elevado via ShellExecuteExW retornando (rc, monitor_processo).
+
+    Retorna ``rc > 32`` em sucesso (junto com ``ProcessoHelperWin32`` quando ``hProcess`` é
+    fornecido pelo Windows) ou ``rc <= 32`` em erro/cancelamento UAC (``0`` para cancelamento
+    ``ERROR_CANCELLED=1223`` e ``5`` para ``ERROR_ACCESS_DENIED``).
+    """
     if is_running_compiled():
         exe = obter_caminho_exe()
         args = _build_runas_command_args(params_list)
@@ -319,8 +328,35 @@ def relancar_elevado(params_list: list[str]) -> int:
         script = obter_entrypoint_script()
         args = _build_runas_command_args([script] + params_list)
 
-    rc = shell32.ShellExecuteW(None, "runas", exe, args, None, 1)
-    return rc  # Vai retornar >32 se sucesso, ou o código de erro
+    sei = SHELLEXECUTEINFOW()
+    sei.cbSize = ctypes.sizeof(SHELLEXECUTEINFOW)
+    sei.fMask = SEE_MASK_NOCLOSEPROCESS
+    sei.hwnd = None
+    sei.lpVerb = "runas"
+    sei.lpFile = exe
+    sei.lpParameters = args
+    sei.lpDirectory = None
+    sei.nShow = 1
+
+    ok = ShellExecuteExW(ctypes.byref(sei))
+    if ok:
+        monitor = ProcessoHelperWin32(h_process=sei.hProcess) if sei.hProcess else None
+        return 42, monitor
+
+    err = ctypes.get_last_error()
+    if err == 1223:  # ERROR_CANCELLED (usuário clicou em "Não" no UAC)
+        return 0, None
+    if err == 5:  # ERROR_ACCESS_DENIED
+        return 5, None
+    return (err if 0 < err <= 32 else 31), None
+
+
+def relancar_elevado(params_list: list[str]) -> int:
+    """Relança o helper RAW elevado retornando apenas o código inteiro (compatível com ShellExecuteW)."""
+    rc, monitor = relancar_elevado_com_handle(params_list)
+    if monitor is not None:
+        monitor.fechar()
+    return rc
 
 
 def run_raw_helper_elevated(
@@ -330,7 +366,8 @@ def run_raw_helper_elevated(
         out_json_path: str,
         progress_json_path: str,
         cancel_flag_path: str,
-        image_out_path: str = ""
+        image_out_path: str = "",
+        process_out: dict | None = None,
 ) -> int:
     params = [
         "--raw-hash",
@@ -357,10 +394,17 @@ def run_raw_helper_elevated(
         if os.name == 'nt':
             creationflags = 0x08000000  # CREATE_NO_WINDOW
 
-        subprocess.Popen(cmd, creationflags=creationflags)
-        return 42 # Qualquer número > 32 significa sucesso
+        proc = subprocess.Popen(cmd, creationflags=creationflags)
+        if process_out is not None:
+            process_out["monitor"] = ProcessoHelperWin32(popen=proc)
+        return 42  # Qualquer número > 32 significa sucesso
 
-    return relancar_elevado(params)
+    rc, monitor = relancar_elevado_com_handle(params)
+    if process_out is not None:
+        process_out["monitor"] = monitor
+    elif monitor is not None:
+        monitor.fechar()
+    return rc
 
 
 def cli_raw_mode_main(argv=None) -> int:

@@ -1263,6 +1263,48 @@ class TestProtecaoLinksSimbolicos(unittest.TestCase):
         self.assertIn("LINK SIMBÓLICO", res["erro"])
         mock_open.assert_not_called()
 
+    def test_poll_raw_destrava_gui_se_helper_encerrar_sem_gravar_resultado_json(self):
+        """Simula morte externa do helper RAW (sem resultado.json) e confirma folga de 1 tick e destravamento no 2º tick."""
+        from pathlib import Path
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            pasta_raw = Path(tmp) / "ERS_IC_NIC_RAW_morto"
+            pasta_raw.mkdir()
+            out_json = pasta_raw / "resultado.json"
+
+            monitor_fake = MagicMock()
+            monitor_fake.ja_encerrou.return_value = True
+            monitor_fake.obter_codigo_saida.return_value = 1
+
+            fake = MagicMock()
+            fake._raw_progress_json = str(pasta_raw / "progresso.json")
+            fake._raw_out_json = str(out_json)
+            fake._raw_device = r"\\.\PhysicalDrive9"
+            fake._raw_process_monitor = monitor_fake
+            fake._raw_helper_morto_ticks = 0
+            fake._fechar_monitor_raw.side_effect = lambda: (
+                monitor_fake.fechar(),
+                setattr(fake, "_raw_process_monitor", None),
+            )
+
+            with patch("extrator.ui.janela_principal.QApplication.processEvents"):
+                # 1º tick: folga para evitar corrida com rename atômico de resultado.json
+                JanelaHashes._poll_raw_hash_status(fake)
+                fake.destravar_interface.assert_not_called()
+
+                # 2º tick: confirma ausência definitiva de resultado.json e destrava GUI com erro claro
+                JanelaHashes._poll_raw_hash_status(fake)
+
+            fake._raw_timer.stop.assert_called_once()
+            monitor_fake.fechar.assert_called_once()
+            fake._desativar_modo_admin_visual.assert_called_once()
+            fake.destravar_interface.assert_called_once()
+            fake._restaurar_hashes_anteriores.assert_called_once()
+            fake.btn_cancelar.setEnabled.assert_called_with(False)
+            fake.lbl_progresso_total.setText.assert_called_with("Progresso RAW - Cancelado / Erro")
+            self.assertFalse(pasta_raw.exists())
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -334,6 +334,60 @@ class TestRawEngineCliTravaOptica(unittest.TestCase):
             self.assertFalse(payload["ok"])
             self.assertIn("falha inesperada", payload["error"])
 
+    def test_shellexecuteinfow_layout_e_monitoramento_processo_helper_win32(self):
+        """Valida tamanho da struct SHELLEXECUTEINFOW (112B em x64), mapeamento UAC e fechamento idempotente de handle."""
+        import ctypes
+        import os
+        import subprocess
+        import sys
+        from extrator.aquisicao.raw_engine import relancar_elevado_com_handle
+        from extrator.aquisicao.win32_raw import ProcessoHelperWin32, SHELLEXECUTEINFOW
+
+        if os.name == "nt" and ctypes.sizeof(ctypes.c_void_p) == 8:
+            self.assertEqual(ctypes.sizeof(SHELLEXECUTEINFOW), 112)
+
+        # Monitoramento real com subprocess.Popen efêmero
+        proc = subprocess.Popen([sys.executable, "-c", "import sys; sys.exit(7)"])
+        proc.wait(timeout=10)
+        monitor_popen = ProcessoHelperWin32(popen=proc)
+        self.assertTrue(monitor_popen.ja_encerrou())
+        self.assertEqual(monitor_popen.obter_codigo_saida(), 7)
+        monitor_popen.fechar()
+
+        # Fechamento idempotente do handle Win32
+        with patch("extrator.aquisicao.win32_raw.CloseHandle") as mock_close:
+            monitor_h = ProcessoHelperWin32(h_process=12345)
+            monitor_h.fechar()
+            monitor_h.fechar()
+            mock_close.assert_called_once_with(12345)
+
+        # Mapeamento de cancelamento UAC (1223 -> rc=0) e sucesso com hProcess
+        def fake_exec_cancel(_sei_ptr):
+            ctypes.set_last_error(1223)
+            return 0
+
+        with (
+            patch("extrator.aquisicao.raw_engine.ShellExecuteExW", side_effect=fake_exec_cancel),
+            patch("extrator.aquisicao.raw_engine.ctypes.get_last_error", return_value=1223),
+        ):
+            rc_cancel, mon_cancel = relancar_elevado_com_handle(["--raw-hash"])
+        self.assertEqual(rc_cancel, 0)
+        self.assertIsNone(mon_cancel)
+
+        def fake_exec_ok(sei_ptr):
+            sei_ptr._obj.hProcess = 777
+            return 1
+
+        with (
+            patch("extrator.aquisicao.raw_engine.ShellExecuteExW", side_effect=fake_exec_ok),
+            patch("extrator.aquisicao.win32_raw.CloseHandle") as mock_close_ok,
+        ):
+            rc_ok, mon_ok = relancar_elevado_com_handle(["--raw-hash"])
+            self.assertEqual(rc_ok, 42)
+            self.assertIsNotNone(mon_ok)
+            mon_ok.fechar()
+            mock_close_ok.assert_called_once_with(777)
+
 
 if __name__ == "__main__":
     unittest.main()
