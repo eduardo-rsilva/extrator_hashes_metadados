@@ -180,7 +180,7 @@ def verificar_integridade_automatica(caminho_imagem_e01, hash_sha256_log, on_tic
             md5_recalc = match_md5.group(1).upper() if match_md5 else "N/A"
 
             if hash_recalculado == hash_original:
-                return True, f"   ✅ INTEGRIDADE CONFIRMADA MATEMATICAMENTE VIA EWFVERIFIY\n   Comando executado: {comando_str}\n   MD5 Recalculado:     {md5_recalc}\n   SHA-256 Recalculado: {hash_recalculado}"
+                return True, f"   ✅ INTEGRIDADE CONFIRMADA MATEMATICAMENTE VIA EWFVERIFY\n   Comando executado: {comando_str}\n   MD5 Recalculado:     {md5_recalc}\n   SHA-256 Recalculado: {hash_recalculado}"
             else:
                 return False, f"   ❌ ALERTA CRÍTICO: QUEBRA DE INTEGRIDADE!\n   Comando: {comando_str}\n   SHA-256 Original:    {hash_original}\n   SHA-256 Recalculado: {hash_recalculado}"
         else:
