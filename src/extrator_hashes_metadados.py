@@ -84,8 +84,37 @@ if sys.maxsize <= 2**32:
     sys.exit(1)
 
 
+def _executar_helper_raw_ou_sair(argv: list[str]) -> None:
+    """Executa o modo helper elevado (--raw-hash) e encerra sempre sem cair na abertura da GUI."""
+    if "--raw-hash" not in argv:
+        return
+
+    from extrator.aquisicao.raw_engine import _escrever_json_atomico, cli_raw_mode_main
+    from extrator.config import gravar_crash_log
+
+    try:
+        raise SystemExit(cli_raw_mode_main(argv))
+    except SystemExit:
+        raise
+    except Exception as exc:
+        gravar_crash_log(type(exc), exc, exc.__traceback__)
+        out_json = ""
+        for idx, arg in enumerate(argv):
+            if arg == "--out-json" and idx + 1 < len(argv):
+                out_json = argv[idx + 1].strip()
+                break
+            if arg.startswith("--out-json="):
+                out_json = arg.split("=", 1)[1].strip()
+                break
+        if out_json:
+            try:
+                _escrever_json_atomico(out_json, {"ok": False, "error": repr(exc)}, indent=2)
+            except Exception:
+                pass
+        raise SystemExit(1)
+
+
 if __name__ == "__main__":
-    from extrator.aquisicao.raw_engine import cli_raw_mode_main
     from extrator.caminhos import ICON_PATH
     from extrator.config import gravar_crash_log
     from extrator.constantes import EMAIL_CONTATO
@@ -123,15 +152,8 @@ if __name__ == "__main__":
     # Injeta a função manipulador_excecoes_global como o "para-quedas" oficial do Python para exceções não tratadas
     sys.excepthook = manipulador_excecoes_global
 
-    # Se for modo helper (elevado), roda e sai antes de subir GUI
-    try:
-        if "--raw-hash" in sys.argv:
-            raise SystemExit(cli_raw_mode_main(sys.argv[1:]))
-    except SystemExit:
-        raise
-    except Exception:
-        # se falhar no helper, ainda tentamos subir GUI (ou você pode abortar)
-        pass
+    # Se for modo helper (elevado), roda e sai sempre antes de subir GUI
+    _executar_helper_raw_ou_sair(sys.argv[1:])
 
     from PySide6.QtGui import QIcon
     from PySide6.QtWidgets import QApplication

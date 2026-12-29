@@ -313,6 +313,27 @@ class TestRawEngineCliTravaOptica(unittest.TestCase):
             self.assertTrue(payload["ok"])
             self.assertEqual(payload["result"]["device"], r"\\.\D:")
 
+    def test_entrypoint_helper_raw_em_excecao_grava_erro_no_json_e_encerra_com_codigo_1(self):
+        """Força exceção não tratada em cli_raw_mode_main e confirma SystemExit(1) + crash_log + JSON de erro."""
+        import extrator_hashes_metadados as entrypoint
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out_json = Path(tmp) / "resultado.json"
+            with (
+                patch("extrator.aquisicao.raw_engine.cli_raw_mode_main", side_effect=RuntimeError("falha inesperada")),
+                patch("extrator.config.gravar_crash_log") as mock_crash,
+            ):
+                with self.assertRaises(SystemExit) as ctx:
+                    entrypoint._executar_helper_raw_ou_sair(
+                        ["--raw-hash", "--device", r"\\.\PhysicalDrive9", "--out-json", str(out_json)]
+                    )
+
+            self.assertEqual(ctx.exception.code, 1)
+            mock_crash.assert_called_once()
+            payload = json.loads(out_json.read_text(encoding="utf-8"))
+            self.assertFalse(payload["ok"])
+            self.assertIn("falha inesperada", payload["error"])
+
 
 if __name__ == "__main__":
     unittest.main()
