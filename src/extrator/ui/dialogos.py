@@ -314,8 +314,6 @@ def exibir_dialogo_sobre(
     btn_verificar_atualizacao.setMinimumHeight(35)
     btn_verificar_atualizacao.setCursor(Qt.CursorShape.PointingHandCursor)
     btn_verificar_atualizacao.setStyleSheet(obter_estilo_btn_verificar_atualizacao(is_dark))
-    if parent is not None:
-        parent.btn_verificar_atualizacao = btn_verificar_atualizacao
 
     def acao_verificar():
         btn_verificar_atualizacao.setText("⏳ Verificando...")

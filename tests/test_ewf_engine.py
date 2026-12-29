@@ -260,6 +260,59 @@ class TestEwfEngineSegmentosEDestino(unittest.TestCase):
                 ],
             )
 
+    def test_verificar_integridade_automatica_confirma_hash_detecta_divergencia_e_limpa_log(self):
+        """Valida verificar_integridade_automatica para hash igual, hash divergente, saída sem SHA-256 e limpeza de log."""
+        from unittest.mock import MagicMock, patch
+        from extrator.aquisicao.ewf_engine import verificar_integridade_automatica
+
+        sha_ok = "A" * 64
+        sha_diff = "B" * 64
+        md5_ok = "C" * 32
+
+        with tempfile.TemporaryDirectory() as tmp:
+            caminho_e01 = str(Path(tmp) / "img.e01")
+            log_capturado = []
+
+            def _rodar_cenario(conteudo_log: str):
+                def fake_popen(cmd, **_kwargs):
+                    # Extrai o caminho do log temporário passado ao StreamWriter no comando PowerShell
+                    import re
+                    m = re.search(r"StreamWriter\('([^']+)'", cmd[-1])
+                    self.assertIsNotNone(m)
+                    arq_log = m.group(1)
+                    log_capturado.append(arq_log)
+                    Path(arq_log).write_text(conteudo_log, encoding="utf-8")
+                    proc = MagicMock()
+                    proc.poll.side_effect = [None, 0]
+                    return proc
+
+                ticks = []
+                with (
+                    patch("extrator.aquisicao.ewf_engine.obter_caminho_ewfverify", return_value=r"C:\ewf\ewfverify.exe"),
+                    patch("extrator.aquisicao.ewf_engine.obter_caminho_curto_dos", side_effect=lambda p: p),
+                    patch("extrator.aquisicao.ewf_engine.subprocess.Popen", side_effect=fake_popen),
+                    patch("extrator.aquisicao.ewf_engine.time.sleep"),
+                ):
+                    ok, msg = verificar_integridade_automatica(caminho_e01, sha_ok, on_tick=lambda: ticks.append(1))
+                self.assertGreaterEqual(len(ticks), 1)
+                self.assertFalse(os.path.exists(log_capturado[-1]))
+                return ok, msg
+
+            ok1, msg1 = _rodar_cenario(
+                f"MD5 hash calculated over data:\t{md5_ok}\nSHA256 hash calculated over data:\t{sha_ok}\n"
+            )
+            self.assertTrue(ok1)
+            self.assertIn("INTEGRIDADE CONFIRMADA", msg1)
+            self.assertIn(md5_ok, msg1)
+
+            ok2, msg2 = _rodar_cenario(f"SHA256 hash calculated over data:\t{sha_diff}\n")
+            self.assertFalse(ok2)
+            self.assertIn("QUEBRA DE INTEGRIDADE", msg2)
+
+            ok3, msg3 = _rodar_cenario("ewfverify: aborted\n")
+            self.assertFalse(ok3)
+            self.assertIn("Não foi possível localizar a linha do SHA-256", msg3)
+
 
 if __name__ == "__main__":
     unittest.main()

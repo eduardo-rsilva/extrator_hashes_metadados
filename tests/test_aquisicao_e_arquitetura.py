@@ -323,6 +323,18 @@ class TestWriteBlockerRegistro(unittest.TestCase):
         ):
             self.assertFalse(verificar_status_wb())
 
+        # Chave existe mas valor WriteProtect ausente: garante CloseKey no finally
+        with (
+            patch("extrator.aquisicao.write_blocker.winreg.OpenKey", return_value=fake_handle),
+            patch(
+                "extrator.aquisicao.write_blocker.winreg.QueryValueEx",
+                side_effect=FileNotFoundError("valor ausente"),
+            ),
+            patch("extrator.aquisicao.write_blocker.winreg.CloseKey") as mock_close_exc,
+        ):
+            self.assertFalse(verificar_status_wb())
+            mock_close_exc.assert_called_once_with(fake_handle)
+
     def test_definir_write_blocker_registro_monta_comando_elevado(self):
         """Valida que definir_write_blocker_registro invoca reg.exe elevado (RunAs) com o DWORD esperado (0 ou 1)."""
         from extrator.aquisicao.write_blocker import definir_write_blocker_registro

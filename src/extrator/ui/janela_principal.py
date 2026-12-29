@@ -747,9 +747,12 @@ class JanelaHashes(UiClassicaMixin, UiModernaMixin, QWidget):
             if hasattr(self, 'btn_cancelar'):
                 self.btn_cancelar.setStyleSheet(ESTILO_BTN_CANCELAR_CLARO)
 
-        # --- Atualiza dinamicamente o aviso em vermelho da Tooltip do CRC32 ---
+        # --- Atualiza dinamicamente o aviso em vermelho da Tooltip do CRC32 (Clássico e Moderno) ---
+        tooltip_crc32 = gerar_tooltip_crc32(ativado)
         if hasattr(self, "chk_hashes") and "CRC32" in self.chk_hashes:
-            self.chk_hashes["CRC32"].setToolTip(gerar_tooltip_crc32(ativado))
+            self.chk_hashes["CRC32"].setToolTip(tooltip_crc32)
+        if hasattr(self, "acoes_hashes_moderno") and "CRC32" in self.acoes_hashes_moderno:
+            self.acoes_hashes_moderno["CRC32"].setToolTip(tooltip_crc32)
 
         if hasattr(self, 'atualizar_tooltip_wb'):
             self.atualizar_tooltip_wb()

@@ -7,9 +7,11 @@ def verificar_status_wb() -> bool:
     """Verifica de forma silenciosa se o bloqueio de escrita USB está ativo no registro."""
     try:
         chave = winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\StorageDevicePolicies")
-        valor, _ = winreg.QueryValueEx(chave, "WriteProtect")
-        winreg.CloseKey(chave)
-        return valor == 1
+        try:
+            valor, _ = winreg.QueryValueEx(chave, "WriteProtect")
+            return valor == 1
+        finally:
+            winreg.CloseKey(chave)
     except Exception:
         return False
 

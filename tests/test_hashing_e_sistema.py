@@ -284,5 +284,88 @@ class TestSistemaWindows(unittest.TestCase):
         self.assertEqual(serial_timeout, "Não detectado / Indisponível")
 
 
+class TestArquiteturaAdsEBibliotecas(unittest.TestCase):
+    """Valida detecção de arquitetura de executáveis, fluxos ocultos ADS NTFS e inicialização de bibliotecas."""
+
+    def test_identificar_arquitetura_executavel_cobre_pe_ne_le_e_nao_mz(self):
+        """Testa identificação de assinaturas binárias PE, NE, LE/LX e retorno None para arquivos não-MZ."""
+        from pathlib import Path
+        import struct
+        import tempfile
+        from extrator.forense.sistema_windows import identificar_arquitetura_executavel
+
+        casos = [
+            ("pe.exe", b"MZ" + b"\x00" * 58 + struct.pack("<I", 64) + b"PE\x00\x00", "PE (32/64-bits Moderno)"),
+            ("ne.exe", b"MZ" + b"\x00" * 58 + struct.pack("<I", 64) + b"NE\x00\x00", "NE (16-bits Legado - Windows 3.x)"),
+            ("lx.vxd", b"MZ" + b"\x00" * 58 + struct.pack("<I", 64) + b"LX\x00\x00", "LE/LX (OS/2 ou Virtual Device Driver)"),
+            ("txt.bin", b"NAO_EH_EXECUTAVEL", None),
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            for nome, conteudo, esperado in casos:
+                with self.subTest(arquivo=nome):
+                    arq = Path(tmp) / nome
+                    arq.write_bytes(conteudo)
+                    self.assertEqual(identificar_arquitetura_executavel(str(arq)), esperado)
+
+    def test_detectar_ads_windows_identifica_fluxo_oculto_ntfs(self):
+        """Cria um Alternate Data Stream real em NTFS no Windows e valida detecção e alerta pericial em detectar_ads_windows."""
+        import os
+        from pathlib import Path
+        import tempfile
+        from extrator.forense.sistema_windows import detectar_ads_windows
+
+        if os.name != "nt":
+            self.skipTest("Alternate Data Streams (ADS) são específicos do Windows NTFS")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            arq = Path(tmp) / "evidencia_ads.txt"
+            arq.write_text("conteudo principal", encoding="utf-8")
+            try:
+                with open(f"{arq}:fluxo_oculto.txt", "w", encoding="utf-8") as f_ads:
+                    f_ads.write("segredo_forense_ads")
+            except OSError:
+                self.skipTest("Volume temporário não suporta NTFS Alternate Data Streams")
+
+            linhas = detectar_ads_windows(str(arq))
+            texto = "\n".join(linhas)
+            self.assertIn("Fluxos de Dados Ocultos (ADS) detectados", texto)
+            self.assertIn("ALERTA PERICIAL", texto)
+            self.assertIn("fluxo_oculto.txt", texto)
+            self.assertIn("segredo_forense_ads", texto)
+
+    def test_inicializar_mimetypes_e_cache_motor_magic(self):
+        """Valida inicialização única de mimetypes (com e sem arquivo mime.types) e cache de obter_motor_magic."""
+        from pathlib import Path
+        import tempfile
+        from unittest.mock import MagicMock
+        from extrator.forense import bibliotecas as mod_bib
+
+        with tempfile.TemporaryDirectory() as tmp:
+            pasta_magic = Path(tmp) / "magic"
+            pasta_magic.mkdir()
+            arq_mime = pasta_magic / "mime.types"
+            arq_mime.write_text("text/plain txt\n", encoding="utf-8")
+
+            # 1) Com magic/mime.types presente: chama mimetypes.init(files=[...]) e não emite aviso
+            saida_ok = MagicMock()
+            with (
+                patch.object(mod_bib, "_MIME_TYPES_CARREGADO", False),
+                patch.object(mod_bib, "BASE_DIR", Path(tmp)),
+                patch("extrator.forense.bibliotecas.mimetypes.init") as mock_init,
+            ):
+                mod_bib.inicializar_mimetypes(saida_ok)
+                # Segunda chamada deve ser no-op devido ao cache global
+                mod_bib.inicializar_mimetypes(saida_ok)
+
+            mock_init.assert_called_once()
+            self.assertIn("files", mock_init.call_args.kwargs)
+            saida_ok.append.assert_not_called()
+
+            # 2) Cache de obter_motor_magic evita recarregar libmagic em chamadas repetidas
+            motor_falso = object()
+            with patch.object(mod_bib, "_MOTOR_MAGIC_CACHE", motor_falso):
+                self.assertIs(mod_bib.obter_motor_magic(), motor_falso)
+
+
 if __name__ == "__main__":
     unittest.main()

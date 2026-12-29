@@ -46,7 +46,8 @@ class UiModernaMixin:
 
         self.btn_menu_protecao.setMenu(menu_drop_protecao)
 
-        # Injeta a chamada da tooltip aqui, pois agora o botão moderno já foi instanciado.
+        # Sincroniza o estado/cor e a tooltip do botão USB logo na inicialização do visual moderno
+        self.atualizar_ui_write_blocker()
         self.atualizar_tooltip_wb()
 
         # Adiciona o botão no começo (à esquerda) forçando o alinhamento central
