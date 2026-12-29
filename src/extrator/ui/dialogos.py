@@ -42,6 +42,8 @@ from ..constantes import (
     VERSAO_APP,
 )
 from .temas import (
+    ESTILO_BTN_OK_DIALOGO_CLARO,
+    ESTILO_BTN_OK_DIALOGO_ESCURO,
     obter_estilo_btn_verificar_atualizacao,
     obter_estilo_novidades,
     obter_estilo_texto_leitura,
@@ -207,23 +209,9 @@ class DialogoMetadadosKML(QDialog):
         # Botões de Ação
         btn_layout = QHBoxLayout()
         btn_ok = QPushButton(texto_botao)
-        # Adicionado efeito hover (muda para um cinza ligeiramente mais escuro ao passar o mouse)
-        btn_ok.setStyleSheet("""
-            QPushButton {
-                font-weight: bold; 
-                background-color: #e0e0e0; 
-                color: #111111;
-                border: 1px solid #b5b5b5;
-                border-radius: 4px;
-                padding: 4px;
-            }
-            QPushButton:hover {
-                background-color: #d4d4d4;
-            }
-            QPushButton:pressed {
-                background-color: #c5c5c5;
-            }
-        """)
+        is_dark = bool(parent is not None and hasattr(parent, "chk_modo_escuro") and parent.chk_modo_escuro.isChecked())
+        btn_ok.setStyleSheet(ESTILO_BTN_OK_DIALOGO_ESCURO if is_dark else ESTILO_BTN_OK_DIALOGO_CLARO)
+        self.btn_ok = btn_ok
         btn_cancelar = QPushButton("Cancelar")
 
         btn_ok.clicked.connect(self.accept)
@@ -692,6 +680,7 @@ def criar_janela_alerta_gps(
     estilo_janela: str,
     on_fechar,
     on_abrir_menu_kml,
+    is_dark: bool = False,
 ) -> QDialog:
     """Constrói a janela independente e não-modal de coordenadas GPS encontradas."""
     # --- ALTERAÇÃO: Remover o 'parent' para desvincular a hierarquia de janelas ---
@@ -752,16 +741,25 @@ def criar_janela_alerta_gps(
     texto_links.setReadOnly(True)
     texto_links.setOpenExternalLinks(True)
 
-    html_links = "<ul style='line-height: 1.5;'>"
-    for nome, lat, lon in coordenadas_gps:
-        lat_float = float(lat)
-        lon_float = float(lon)
-        link = f"https://www.google.com/maps/search/?api=1&query={lat_float:.6f},{lon_float:.6f}"
-        nome_seguro = html.escape(str(nome))
-        html_links += f"<li><b>{nome_seguro}</b>: <a href='{link}' style='color: #0056b3; text-decoration: none;'>Abrir Localização no Google Maps</a></li>"
-    html_links += "</ul>"
+    def _renderizar_links(modo_escuro: bool) -> None:
+        cor_link = "#66b2ff" if modo_escuro else "#0056b3"
+        html_links = "<ul style='line-height: 1.5;'>"
+        for nome, lat, lon in coordenadas_gps:
+            lat_float = float(lat)
+            lon_float = float(lon)
+            link = f"https://www.google.com/maps/search/?api=1&query={lat_float:.6f},{lon_float:.6f}"
+            nome_seguro = html.escape(str(nome))
+            html_links += (
+                f"<li><b>{nome_seguro}</b>: "
+                f"<a href='{link}' style='color: {cor_link}; text-decoration: none;'>"
+                f"Abrir Localização no Google Maps</a></li>"
+            )
+        html_links += "</ul>"
+        texto_links.setHtml(html_links)
 
-    texto_links.setHtml(html_links)
+    _renderizar_links(is_dark)
+    janela_gps.texto_links = texto_links
+    janela_gps.atualizar_tema_links = _renderizar_links
     layout.addWidget(texto_links)
 
     # Filtra coordenadas únicas mantendo a ordem de aparição para a rota do Google Maps
@@ -949,7 +947,7 @@ def exibir_menu_exportacao_kml(
     dialog_kml.exec()
 
 
-def exibir_instrucoes_kml(parent) -> None:
+def exibir_instrucoes_kml(parent, *, is_dark: bool = False) -> None:
     """Exibe as instruções sobre como abrir os arquivos KML no Google Earth/Maps."""
     msg = QMessageBox(parent)
     msg.setWindowTitle("Como visualizar arquivos KML?")
@@ -957,15 +955,16 @@ def exibir_instrucoes_kml(parent) -> None:
     # Habilita a interação com a caixa de texto para que os links sejam clicáveis
     msg.setTextInteractionFlags(Qt.TextInteractionFlag.TextBrowserInteraction)
 
+    cor_link = "#66b2ff" if is_dark else "#0056b3"
     msg.setText(
         "<div style='font-size: 11pt; line-height: 1.4;'>"
         "<h3 style='margin-bottom: 5px;'>Opção 1: Google Earth Web (Recomendado)</h3>"
-        "<p style='margin-top: 0;'>1. Acesse <a href='https://earth.google.com/web' style='color: #0056b3; text-decoration: none;'><b>earth.google.com/web</b></a> no seu navegador.<br>"
+        f"<p style='margin-top: 0;'>1. Acesse <a href='https://earth.google.com/web' style='color: {cor_link}; text-decoration: none;'><b>earth.google.com/web</b></a> no seu navegador.<br>"
         "2. No menu lateral, clique em <b>Projetos</b> (ícone de alfinete sobre um quadrado).<br>"
         "3. Clique no botão <b>Novo</b> e depois em <b>Importar arquivo para o projeto do mapa</b>.</p>"
         "<hr>"
         "<h3 style='margin-bottom: 5px;'>Opção 2: Google Maps (My Maps)</h3>"
-        "<p style='margin-top: 0;'>1. Acesse o <a href='https://www.google.com/maps/d/' style='color: #0056b3; text-decoration: none;'><b>Google My Maps</b></a> (logado na sua conta Google).<br>"
+        f"<p style='margin-top: 0;'>1. Acesse o <a href='https://www.google.com/maps/d/' style='color: {cor_link}; text-decoration: none;'><b>Google My Maps</b></a> (logado na sua conta Google).<br>"
         "2. Clique no botão vermelho <b>Criar um novo mapa</b>.<br>"
         "3. Na caixa flutuante do lado esquerdo, clique no link <b>Importar</b> e selecione o arquivo gerado.</p>"
         "</div>"

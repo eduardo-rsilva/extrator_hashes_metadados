@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
 
 from ..config import carregar_config
 from ..constantes import MENSAGEM_INICIAL, MENSAGEM_VISUAL
+from .temas import ESTILO_BTN_CANCELAR_CLARO, ESTILO_BTN_TOGGLE_CUSTODIA_CLARO
 from .widgets_custodia import TextEditCustodia
 
 
@@ -308,19 +309,7 @@ class UiClassicaMixin:
         # 1. BOTÃO DA SANFONA (Inicia invisível, pois o padrão é o Clássico)
         # =====================================================================
         self.btn_toggle_custodia = QPushButton("▶ Validar Cadeia de Custódia (Opcional - Clique para expandir)")
-        self.btn_toggle_custodia.setStyleSheet("""
-                    QPushButton {
-                        text-align: left;
-                        font-weight: bold;
-                        padding: 8px;
-                        background-color: #e0e0e0;
-                        color: #333333;
-                        border: 1px solid #cccccc;
-                        border-radius: 3px;
-                        margin-top: 10px;
-                    }
-                    QPushButton:hover { background-color: #d5d5d5; }
-                """)
+        self.btn_toggle_custodia.setStyleSheet(ESTILO_BTN_TOGGLE_CUSTODIA_CLARO)
         self.btn_toggle_custodia.hide()  # <-- Escondido por padrão!
         layout_resultados.addWidget(self.btn_toggle_custodia)
 
@@ -555,18 +544,7 @@ class UiClassicaMixin:
         self.btn_cancelar = QPushButton("CANCELAR PROCESSAMENTO")
         self.btn_cancelar.setMinimumWidth(280)
         self.btn_cancelar.setMinimumHeight(40)
-        self.btn_cancelar.setStyleSheet("""
-                    QPushButton {
-                        background-color: #ffcccc; 
-                        color: #990000; 
-                        font-weight: bold;
-                        border: 1px solid #cc9999;
-                        border-radius: 5px;
-                    }
-                    QPushButton:hover { background-color: #ffb3b3; border: 1px solid #b30000; }
-                    QPushButton:pressed { background-color: #ff9999; }
-                    QPushButton:disabled { background-color: #e0e0e0; color: #888888; border: 1px solid #cccccc; }
-                """)
+        self.btn_cancelar.setStyleSheet(ESTILO_BTN_CANCELAR_CLARO)
         self.btn_cancelar.setEnabled(False)
         self.btn_cancelar.clicked.connect(self.acao_cancelar)
         layout_progresso.addWidget(self.btn_cancelar)

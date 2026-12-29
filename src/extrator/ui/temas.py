@@ -33,6 +33,130 @@ ESTILO_CUSTODIA_MODERNO_ESCURO = (
     "QGroupBox { border: 1px solid #555555; border-top: none; margin-top: 0px; padding-top: 5px; background-color: #2b2b2b; }"
 )
 
+ESTILO_CAIXAS_ADMIN = """
+                QGroupBox { border: 1px solid #8a2020; margin-top: 10px; border-radius: 3px; padding-top: 5px; }
+                QGroupBox::title { subcontrol-origin: margin; left: 10px; padding: 0 3px; color: #f0f0f0; }
+            """
+
+ESTILO_CUSTODIA_MODERNO_ADMIN = (
+    "QGroupBox { border: 1px solid #8a2020; border-top: none; margin-top: 0px; padding-top: 5px; background-color: #3a0000; }"
+)
+
+ESTILO_BTN_TOGGLE_CUSTODIA_CLARO = """
+                    QPushButton {
+                        text-align: left;
+                        font-weight: bold;
+                        padding: 8px;
+                        background-color: #e0e0e0;
+                        color: #333333;
+                        border: 1px solid #cccccc;
+                        border-radius: 3px;
+                        margin-top: 10px;
+                    }
+                    QPushButton:hover { background-color: #d5d5d5; }
+                """
+
+ESTILO_BTN_TOGGLE_CUSTODIA_ESCURO = """
+                    QPushButton {
+                        text-align: left;
+                        font-weight: bold;
+                        padding: 8px;
+                        background-color: #3c3f41;
+                        color: #f0f0f0;
+                        border: 1px solid #555555;
+                        border-radius: 3px;
+                        margin-top: 10px;
+                    }
+                    QPushButton:hover { background-color: #4b4d4f; }
+                """
+
+ESTILO_BTN_TOGGLE_CUSTODIA_ADMIN = """
+                    QPushButton {
+                        text-align: left;
+                        font-weight: bold;
+                        padding: 8px;
+                        background-color: #6a0000;
+                        color: #ffffff;
+                        border: 1px solid #a30000;
+                        border-radius: 3px;
+                        margin-top: 10px;
+                    }
+                    QPushButton:hover { background-color: #850000; }
+                """
+
+ESTILO_BTN_CANCELAR_CLARO = """
+                    QPushButton {
+                        background-color: #ffcccc; 
+                        color: #990000; 
+                        font-weight: bold;
+                        border: 1px solid #cc9999;
+                        border-radius: 5px;
+                    }
+                    QPushButton:hover { background-color: #ffb3b3; border: 1px solid #b30000; }
+                    QPushButton:pressed { background-color: #ff9999; }
+                    QPushButton:disabled { background-color: #e0e0e0; color: #888888; border: 1px solid #cccccc; }
+                """
+
+ESTILO_BTN_CANCELAR_ESCURO = """
+                    QPushButton {
+                        background-color: #5a1e1e; 
+                        color: #ffcccc; 
+                        font-weight: bold;
+                        border: 1px solid #a33b3b;
+                        border-radius: 5px;
+                    }
+                    QPushButton:hover { background-color: #752626; border: 1px solid #cc4d4d; }
+                    QPushButton:pressed { background-color: #451515; }
+                    QPushButton:disabled { background-color: #2b2b2b; color: #666666; border: 1px solid #444444; }
+                """
+
+ESTILO_BTN_CANCELAR_ADMIN = """
+                    QPushButton {
+                        background-color: #b30000; 
+                        color: #ffffff; 
+                        font-weight: bold;
+                        border: 1px solid #ff8080;
+                        border-radius: 5px;
+                    }
+                    QPushButton:hover { background-color: #cc0000; border: 1px solid #ffaaaa; }
+                    QPushButton:pressed { background-color: #800000; }
+                    QPushButton:disabled { background-color: #330000; color: #888888; border: 1px solid #550000; }
+                """
+
+ESTILO_BTN_OK_DIALOGO_CLARO = """
+            QPushButton {
+                font-weight: bold; 
+                background-color: #e0e0e0; 
+                color: #111111;
+                border: 1px solid #b5b5b5;
+                border-radius: 4px;
+                padding: 4px;
+            }
+            QPushButton:hover {
+                background-color: #d4d4d4;
+            }
+            QPushButton:pressed {
+                background-color: #c5c5c5;
+            }
+        """
+
+ESTILO_BTN_OK_DIALOGO_ESCURO = """
+            QPushButton {
+                font-weight: bold; 
+                background-color: #3c3f41; 
+                color: #f0f0f0;
+                border: 1px solid #666666;
+                border-radius: 4px;
+                padding: 4px;
+            }
+            QPushButton:hover {
+                background-color: #4b4d4f;
+            }
+            QPushButton:pressed {
+                background-color: #2b2b2b;
+            }
+        """
+
 ESTILO_TOOLTIP_ESCURO = """
                     QToolTip {
                         background-color: #3c3f41;

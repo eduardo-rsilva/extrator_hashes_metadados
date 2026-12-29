@@ -993,5 +993,91 @@ class TestTravarInterfaceEGuardas(unittest.TestCase):
         mock_init_mime.assert_not_called()
 
 
+class TestTemasContrasteAdminEEscuro(unittest.TestCase):
+    """Valida contraste de QGroupBox/barras no Modo Admin e botões/links no Modo Escuro."""
+
+    def test_modo_admin_atualiza_groupboxes_barras_botoes_e_restaura_tema_ao_desativar(self):
+        """Confirma que _ativar_modo_admin_visual limpa barras e aplica estilo claro nos títulos e restaura ao desativar."""
+        from extrator.ui.temas import (
+            ESTILO_BTN_CANCELAR_ADMIN,
+            ESTILO_BTN_TOGGLE_CUSTODIA_ADMIN,
+            ESTILO_CAIXAS_ADMIN,
+        )
+
+        fake = MagicMock()
+        fake.windowTitle.return_value = "Extrator"
+        fake.stacked_widget.currentIndex.return_value = 0
+        fake.chk_modo_escuro.isChecked.return_value = False
+        fake.estilo_barra_padrao = "QProgressBar { text-align: center; }"
+
+        JanelaHashes._ativar_modo_admin_visual(fake)
+        fake.grupo_topo.setStyleSheet.assert_called_with(ESTILO_CAIXAS_ADMIN)
+        fake.grupo_saida.setStyleSheet.assert_called_with(ESTILO_CAIXAS_ADMIN)
+        fake.btn_toggle_custodia.setStyleSheet.assert_called_with(ESTILO_BTN_TOGGLE_CUSTODIA_ADMIN)
+        fake.btn_cancelar.setStyleSheet.assert_called_with(ESTILO_BTN_CANCELAR_ADMIN)
+        fake.barra_arquivo.setStyleSheet.assert_called_with("")
+        fake.barra_total.setStyleSheet.assert_called_with("")
+
+        JanelaHashes._desativar_modo_admin_visual(fake)
+        fake.alternar_modo_escuro.assert_called_once_with(False)
+        fake.barra_arquivo.setStyleSheet.assert_called_with(fake.estilo_barra_padrao)
+        fake.barra_total.setStyleSheet.assert_called_with(fake.estilo_barra_padrao)
+
+    def test_dialogos_gps_kml_e_metadados_adaptam_contraste_no_modo_escuro(self):
+        """Valida links #66b2ff na janela GPS e instruções KML e botão escuro em DialogoMetadadosKML."""
+        from PySide6.QtWidgets import QApplication
+        from extrator.ui.dialogos import (
+            DialogoMetadadosKML,
+            criar_janela_alerta_gps,
+            exibir_instrucoes_kml,
+        )
+        from extrator.ui.temas import ESTILO_BTN_OK_DIALOGO_ESCURO
+
+        app = QApplication.instance() or QApplication([])
+        self.assertIsNotNone(app)
+
+        janela_gps = criar_janela_alerta_gps(
+            None,
+            coordenadas_gps=[("foto.jpg", -23.5, -46.6)],
+            tem_hash_forte=True,
+            estilo_janela="",
+            on_fechar=lambda: None,
+            on_abrir_menu_kml=lambda: None,
+            is_dark=True,
+        )
+        try:
+            self.assertIn("#66b2ff", janela_gps.texto_links.toHtml())
+            janela_gps.atualizar_tema_links(False)
+            self.assertIn("#0056b3", janela_gps.texto_links.toHtml())
+        finally:
+            janela_gps.close()
+
+        parent_dark = MagicMock()
+        parent_dark.chk_modo_escuro.isChecked.return_value = True
+        dlg_meta = DialogoMetadadosKML(None)
+        try:
+            self.assertIn("#e0e0e0", dlg_meta.btn_ok.styleSheet())
+        finally:
+            dlg_meta.close()
+
+        # Passa parent real com atributo chk_modo_escuro marcado para validar tema escuro do botão OK
+        from PySide6.QtWidgets import QWidget
+
+        pai_widget = QWidget()
+        pai_widget.chk_modo_escuro = MagicMock()
+        pai_widget.chk_modo_escuro.isChecked.return_value = True
+        dlg_meta_dark = DialogoMetadadosKML(pai_widget)
+        try:
+            self.assertEqual(dlg_meta_dark.btn_ok.styleSheet(), ESTILO_BTN_OK_DIALOGO_ESCURO)
+        finally:
+            dlg_meta_dark.close()
+            pai_widget.close()
+
+        with patch("extrator.ui.dialogos.QMessageBox") as mock_msg_cls:
+            exibir_instrucoes_kml(None, is_dark=True)
+            texto_kml = mock_msg_cls.return_value.setText.call_args.args[0]
+            self.assertIn("#66b2ff", texto_kml)
+
+
 if __name__ == "__main__":
     unittest.main()

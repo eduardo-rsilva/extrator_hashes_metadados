@@ -135,10 +135,18 @@ from .dialogos import (
 from .temas import (
     ESTILO_BTN_ALERTA_DOURADO_CLARO,
     ESTILO_BTN_ALERTA_DOURADO_ESCURO,
+    ESTILO_BTN_CANCELAR_ADMIN,
+    ESTILO_BTN_CANCELAR_CLARO,
+    ESTILO_BTN_CANCELAR_ESCURO,
+    ESTILO_BTN_TOGGLE_CUSTODIA_ADMIN,
+    ESTILO_BTN_TOGGLE_CUSTODIA_CLARO,
+    ESTILO_BTN_TOGGLE_CUSTODIA_ESCURO,
     ESTILO_BTN_UNIDADE_RAW_CLARO,
     ESTILO_BTN_UNIDADE_RAW_ESCURO,
+    ESTILO_CAIXAS_ADMIN,
     ESTILO_CAIXAS_CLARO,
     ESTILO_CAIXAS_ESCURO,
+    ESTILO_CUSTODIA_MODERNO_ADMIN,
     ESTILO_CUSTODIA_MODERNO_ESCURO,
     ESTILO_GLOBAL_ESCURO,
     ESTILO_MODO_ADMIN,
@@ -338,6 +346,10 @@ class JanelaHashes(UiClassicaMixin, UiModernaMixin, QWidget):
         # 3. Cores do Botão KML (Azul)
         if hasattr(self.janela_gps, 'btn_kml'):
             self.janela_gps.btn_kml.setStyleSheet(estilos["kml"])
+
+        # 4. Atualiza também a cor dos links HTML internos da janela GPS
+        if hasattr(self.janela_gps, 'atualizar_tema_links'):
+            self.janela_gps.atualizar_tema_links(is_dark)
 
     def reabrir_janela_gps(self):
         """Reabre a janela de GPS e oculta o botão."""
@@ -679,6 +691,10 @@ class JanelaHashes(UiClassicaMixin, UiModernaMixin, QWidget):
                 self.btn_reabrir_gps.setStyleSheet(ESTILO_BTN_ALERTA_DOURADO_ESCURO)
             if hasattr(self, 'btn_exportar_nfe'):
                 self.btn_exportar_nfe.setStyleSheet(ESTILO_BTN_ALERTA_DOURADO_ESCURO)
+            if hasattr(self, 'btn_toggle_custodia'):
+                self.btn_toggle_custodia.setStyleSheet(ESTILO_BTN_TOGGLE_CUSTODIA_ESCURO)
+            if hasattr(self, 'btn_cancelar'):
+                self.btn_cancelar.setStyleSheet(ESTILO_BTN_CANCELAR_ESCURO)
 
         else:
             # --- ESTILO MODO CLARO (Padrão) ---
@@ -725,6 +741,10 @@ class JanelaHashes(UiClassicaMixin, UiModernaMixin, QWidget):
                 self.btn_reabrir_gps.setStyleSheet(ESTILO_BTN_ALERTA_DOURADO_CLARO)
             if hasattr(self, 'btn_exportar_nfe'):
                 self.btn_exportar_nfe.setStyleSheet(ESTILO_BTN_ALERTA_DOURADO_CLARO)
+            if hasattr(self, 'btn_toggle_custodia'):
+                self.btn_toggle_custodia.setStyleSheet(ESTILO_BTN_TOGGLE_CUSTODIA_CLARO)
+            if hasattr(self, 'btn_cancelar'):
+                self.btn_cancelar.setStyleSheet(ESTILO_BTN_CANCELAR_CLARO)
 
         # --- Atualiza dinamicamente o aviso em vermelho da Tooltip do CRC32 ---
         if hasattr(self, "chk_hashes") and "CRC32" in self.chk_hashes:
@@ -1174,6 +1194,28 @@ class JanelaHashes(UiClassicaMixin, UiModernaMixin, QWidget):
         # Estilo geral da janela (Fundo vermelho e letras brancas para textos soltos)
         self.setStyleSheet(ESTILO_MODO_ADMIN)
 
+        # Sobrescreve estilos inline de QGroupBox para manter títulos brancos sobre o fundo bordô
+        for attr_grupo in ("grupo_wb", "grupo_topo", "grupo_controles", "grupo_analise", "grupo_saida"):
+            if hasattr(self, attr_grupo):
+                getattr(self, attr_grupo).setStyleSheet(ESTILO_CAIXAS_ADMIN)
+
+        if hasattr(self, "grupo_validacao"):
+            if hasattr(self, "stacked_widget") and self.stacked_widget.currentIndex() == 1:
+                self.grupo_validacao.setStyleSheet(ESTILO_CUSTODIA_MODERNO_ADMIN)
+            else:
+                self.grupo_validacao.setStyleSheet(ESTILO_CAIXAS_ADMIN)
+
+        if hasattr(self, "btn_toggle_custodia"):
+            self.btn_toggle_custodia.setStyleSheet(ESTILO_BTN_TOGGLE_CUSTODIA_ADMIN)
+        if hasattr(self, "btn_cancelar"):
+            self.btn_cancelar.setStyleSheet(ESTILO_BTN_CANCELAR_ADMIN)
+
+        # Limpa estilo inline das barras para aplicar o estilo QProgressBar vermelho de ESTILO_MODO_ADMIN
+        if hasattr(self, "barra_arquivo"):
+            self.barra_arquivo.setStyleSheet("")
+        if hasattr(self, "barra_total"):
+            self.barra_total.setStyleSheet("")
+
         # Trata a caixa de texto grande (QTextEdit) individualmente para evitar conflito de prioridade de CSS
         self._estilo_texto_original = self.texto_saida.styleSheet()
         self.texto_saida.setStyleSheet(ESTILO_TEXTO_SAIDA_ADMIN)
@@ -1182,21 +1224,16 @@ class JanelaHashes(UiClassicaMixin, UiModernaMixin, QWidget):
         if hasattr(self, "_titulo_original"):
             self.setWindowTitle(self._titulo_original)
 
-        # SE O MODO ESCURO ESTIVER ATIVADO, VOLTA PRA ELE. SENÃO, VOLTA PRO CLARO.
-        if hasattr(self, "chk_modo_escuro") and self.chk_modo_escuro.isChecked():
-            self.alternar_modo_escuro(True)
-        else:
-            self.setStyleSheet("")
-            if hasattr(self, "_estilo_texto_original"):
-                self.texto_saida.setStyleSheet(self._estilo_texto_original)
+        # Restaura consistentemente todos os componentes (QGroupBox, botões, texto_saida) no tema ativo
+        is_dark = bool(hasattr(self, "chk_modo_escuro") and self.chk_modo_escuro.isChecked())
+        self.alternar_modo_escuro(is_dark)
 
         # Re-aplica o estilo padronizado com texto centralizado nas barras
         if hasattr(self, "estilo_barra_padrao"):
-            self.barra_arquivo.setStyleSheet(self.estilo_barra_padrao)
-            self.barra_total.setStyleSheet(self.estilo_barra_padrao)
-
-        if hasattr(self, "_estilo_texto_original"):
-            self.texto_saida.setStyleSheet(self._estilo_texto_original)
+            if hasattr(self, "barra_arquivo"):
+                self.barra_arquivo.setStyleSheet(self.estilo_barra_padrao)
+            if hasattr(self, "barra_total"):
+                self.barra_total.setStyleSheet(self.estilo_barra_padrao)
 
     def _temp_paths_raw(self):
         base = os.path.join(tempfile.gettempdir(), "ERS_IC_NIC_RAW_" + uuid.uuid4().hex)
@@ -4187,6 +4224,7 @@ class JanelaHashes(UiClassicaMixin, UiModernaMixin, QWidget):
         algos_selecionados = [algo for algo, chk in self.chk_hashes.items() if chk.isChecked()]
         tem_hash_forte = any(algo != "CRC32" for algo in algos_selecionados)
 
+        is_dark = hasattr(self, "chk_modo_escuro") and self.chk_modo_escuro.isChecked()
         self.janela_gps = criar_janela_alerta_gps(
             self,
             coordenadas_gps=self.coordenadas_gps_encontradas,
@@ -4194,6 +4232,7 @@ class JanelaHashes(UiClassicaMixin, UiModernaMixin, QWidget):
             estilo_janela=self.styleSheet(),
             on_fechar=lambda: self.btn_reabrir_gps.setVisible(True),
             on_abrir_menu_kml=self.abrir_menu_exportacao_kml,
+            is_dark=is_dark,
         )
 
         # Aplica as cores aos 3 botões simultaneamente
@@ -4216,7 +4255,8 @@ class JanelaHashes(UiClassicaMixin, UiModernaMixin, QWidget):
 
     def mostrar_instrucoes_kml(self):
         """Exibe as instruções sobre como abrir os arquivos KML no Google Earth/Maps."""
-        exibir_instrucoes_kml(self)
+        is_dark = hasattr(self, "chk_modo_escuro") and self.chk_modo_escuro.isChecked()
+        exibir_instrucoes_kml(self, is_dark=is_dark)
 
     def exportar_kml_pontos(self):
         if not self.coordenadas_gps_encontradas:
