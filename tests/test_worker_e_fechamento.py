@@ -294,5 +294,31 @@ class TestDialogosGpsEKml(unittest.TestCase):
         self.assertEqual(estados_poligono, [False, True])
 
 
+class TestEscapeHtmlTelaRelatorio(unittest.TestCase):
+    """Valida escape de '&', '<', '>' e quebras de linha ao renderizar texto puro no QTextEdit."""
+
+    def test_escapar_texto_para_html_tela_preserva_entidades_e_tags_literais_no_qtextedit(self):
+        """Confirma que '&copy;', '<tag>' e '&' aparecem literalmente no QTextEdit sem virar entidades HTML."""
+        from PySide6.QtWidgets import QApplication, QTextEdit
+        from extrator.ui.ui_classica import escapar_texto_para_html_tela
+
+        app = QApplication.instance() or QApplication([])
+        self.assertIsNotNone(app)
+
+        texto_original = "Pasta A&copy; <1> & B\nLinha &lt;literal&gt;"
+        html_seguro = escapar_texto_para_html_tela(texto_original)
+        self.assertEqual(
+            html_seguro,
+            "Pasta A&amp;copy; &lt;1&gt; &amp; B<br>Linha &amp;lt;literal&amp;gt;",
+        )
+
+        editor = QTextEdit()
+        try:
+            editor.append(html_seguro)
+            self.assertEqual(editor.toPlainText(), texto_original)
+        finally:
+            editor.deleteLater()
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -21,6 +21,16 @@ from ..constantes import MENSAGEM_INICIAL, MENSAGEM_VISUAL
 from .widgets_custodia import TextEditCustodia
 
 
+def escapar_texto_para_html_tela(texto: str) -> str:
+    """Escapa texto puro (&, <, > e quebras de linha) para exibição literal em QTextEdit."""
+    return (
+        texto.replace('&', '&amp;')
+        .replace('<', '&lt;')
+        .replace('>', '&gt;')
+        .replace('\n', '<br>')
+    )
+
+
 class UiClassicaMixin:
     """Mixin responsável por montar a tela do Visual Clássico e o painel de resultados."""
 
@@ -402,11 +412,8 @@ class UiClassicaMixin:
 
             # 2. Joga para a interface gráfica só se não tiver estourado o limite (500.000 chars)
             if not self._limite_tela_atingido:
-                # Protege os caracteres menores/maiores para não quebrarem o HTML do PySide6
-                texto_tela = texto.replace('<', '&lt;').replace('>', '&gt;')
-
-                # Converte as quebras de linha puras para tags HTML para não aglutinar o texto na tela
-                texto_tela = texto_tela.replace('\n', '<br>')
+                # Protege &, <, > e quebras de linha para não quebrar o HTML nem interpretar entidades no QTextEdit
+                texto_tela = escapar_texto_para_html_tela(texto)
 
                 self.texto_saida._original_append(texto_tela)
                 self._chars_na_tela += len(texto)

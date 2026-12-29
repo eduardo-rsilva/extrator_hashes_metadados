@@ -160,7 +160,7 @@ from .temas import (
     obter_estilo_wb_inativo_moderno,
     obter_estilos_botoes_gps,
 )
-from .ui_classica import UiClassicaMixin
+from .ui_classica import UiClassicaMixin, escapar_texto_para_html_tela
 from .ui_moderna import UiModernaMixin
 from .worker import WorkerExtracao
 
@@ -3693,11 +3693,11 @@ class JanelaHashes(UiClassicaMixin, UiModernaMixin, QWidget):
                 msg = f"\n💾 Relatório completo salvo automaticamente em:\n ↳ {self._raw_caminho_relatorio_auto}"
                 # O _original_append joga direto na tela, evitando salvar na memória (e consequentemente no TXT/Ctrl+C)
                 # noinspection PyUnresolvedReferences
-                self.texto_saida._original_append(msg.replace('<', '&lt;').replace('>', '&gt;').replace('\n', '<br>'))
+                self.texto_saida._original_append(escapar_texto_para_html_tela(msg))
             except Exception as e:
                 msg_erro = f"\n⚠️ Falha ao auto-salvar relatório completo: {e}"
                 # noinspection PyUnresolvedReferences
-                self.texto_saida._original_append(msg_erro.replace('<', '&lt;').replace('>', '&gt;').replace('\n', '<br>'))
+                self.texto_saida._original_append(escapar_texto_para_html_tela(msg_erro))
             finally:
                 # Limpa a variável para não interferir em outras extrações futuras
                 self._raw_caminho_relatorio_auto = None
