@@ -193,5 +193,31 @@ class TestDialogoSobreDesconexaoSinal(unittest.TestCase):
             mock_info.assert_not_called()
 
 
+class TestLimparTelaEstadoUi(unittest.TestCase):
+    """Valida a limpeza completa de memória e visibilidade de botões auxiliares em JanelaHashes.limpar_tela."""
+
+    def test_limpar_tela_zera_notas_fiscais_gps_e_oculta_botoes_exportacao(self):
+        """Confirma que limpar_tela() limpa notas_fiscais_extraidas/GPS, fecha janela_gps e oculta btn_exportar_nfe."""
+        fake = MagicMock()
+        fake._relatorio_memoria = ["Relatório anterior"]
+        fake._chars_na_tela = 123
+        fake.stacked_widget.currentIndex.return_value = 1
+        fake.coordenadas_gps_encontradas = [{"lat": -23.55, "lon": -46.63}]
+        janela_gps_mock = MagicMock()
+        fake.janela_gps = janela_gps_mock
+        fake.notas_fiscais_extraidas = [{"chave": "35260111222333000181550010000000011000000014"}]
+
+        JanelaHashes.limpar_tela(fake)
+
+        self.assertEqual(fake.notas_fiscais_extraidas, [])
+        fake.btn_exportar_nfe.setVisible.assert_called_once_with(False)
+        self.assertEqual(fake.coordenadas_gps_encontradas, [])
+        janela_gps_mock.close.assert_called_once()
+        janela_gps_mock.deleteLater.assert_called_once()
+        self.assertIsNone(fake.janela_gps)
+        fake.btn_reabrir_gps.setVisible.assert_called_once_with(False)
+        fake.container_progresso.hide.assert_called_once()
+
+
 if __name__ == "__main__":
     unittest.main()

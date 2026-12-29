@@ -3735,6 +3735,11 @@ class JanelaHashes(UiClassicaMixin, UiModernaMixin, QWidget):
         if hasattr(self, 'btn_reabrir_gps'):
             self.btn_reabrir_gps.setVisible(False)
 
+        # --- LIMPEZA DOS DADOS DE NOTAS FISCAIS (NF-e) ---
+        self.notas_fiscais_extraidas = []
+        if hasattr(self, 'btn_exportar_nfe'):
+            self.btn_exportar_nfe.setVisible(False)
+
     def selecionar_arquivo(self):
         if self.processando: return
 
