@@ -2800,10 +2800,16 @@ class JanelaHashes(UiClassicaMixin, UiModernaMixin, QWidget):
             self._desativar_modo_admin_visual()
             self.destravar_interface()
             self._restaurar_hashes_anteriores()
-            self.barra_arquivo.setValue(100)
-            self.barra_total.setValue(100)
-            self.lbl_progresso_arquivo.setText("Progresso do Arquivo Atual: Concluído!")
-            self.lbl_progresso_total.setText("Progresso RAW - Concluído!")
+            if payload.get("ok"):
+                self.barra_arquivo.setValue(100)
+                self.barra_total.setValue(100)
+                self.lbl_progresso_arquivo.setText("Progresso do Arquivo Atual: Concluído!")
+                self.lbl_progresso_total.setText("Progresso RAW - Concluído!")
+            else:
+                self.barra_arquivo.setValue(0)
+                self.barra_total.setValue(0)
+                self.lbl_progresso_arquivo.setText("Progresso do Arquivo Atual: Cancelado / Erro")
+                self.lbl_progresso_total.setText("Progresso RAW - Cancelado / Erro")
 
             self._salvar_relatorio_automatico()
 

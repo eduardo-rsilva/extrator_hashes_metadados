@@ -220,6 +220,7 @@ class WorkerExtracao(QThread):
                 return {'sucesso': False, 'erro': repr(e)}
 
             self.sig_progresso_arquivo.emit(100)
+            self.sig_sync_bytes.emit(self.bytes_processados_total)
 
             resultado_entropia = None
             mime_real = None

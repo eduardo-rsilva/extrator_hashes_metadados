@@ -567,5 +567,73 @@ class TestTextEditCustodiaRastreabilidade(unittest.TestCase):
                 widget.deleteLater()
 
 
+class TestProgressoEtaEStatusRaw(unittest.TestCase):
+    """Valida sincronização de bytes/ETA para arquivos < 1 MiB e rótulo de erro/cancelamento no RAW."""
+
+    def test_worker_emite_sig_sync_bytes_para_arquivos_menores_que_1_mib(self):
+        """Processa arquivos pequenos (< 1 MiB) e confirma emissão de sig_sync_bytes para destravar o ETA."""
+        from pathlib import Path
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            arq1 = Path(tmp) / "pequeno_1.bin"
+            arq2 = Path(tmp) / "pequeno_2.bin"
+            arq1.write_bytes(b"A" * 1024)
+            arq2.write_bytes(b"B" * 2048)
+
+            worker = WorkerExtracao(
+                lista_arquivos=[str(arq1), str(arq2)],
+                info_drive=None,
+                texto_custodia="",
+                veio_de_pdf=False,
+                algos_selecionados=["SHA-256"],
+                extrair_meta=False,
+                extrair_raw=False,
+                extrair_nfe=False,
+            )
+            bytes_emitidos = []
+            worker.sig_sync_bytes.connect(bytes_emitidos.append)
+
+            res1 = worker._obter_metadados_e_hashes_worker(str(arq1), ["SHA-256"])
+            res2 = worker._obter_metadados_e_hashes_worker(str(arq2), ["SHA-256"])
+
+            self.assertTrue(res1["sucesso"])
+            self.assertTrue(res2["sucesso"])
+            self.assertEqual(bytes_emitidos, [1024, 3072])
+
+    def test_poll_raw_hash_status_erro_ou_cancelamento_nao_exibe_concluido(self):
+        """Grava resultado.json com ok=False e confirma barras zeradas e status 'Cancelado / Erro' na GUI."""
+        import json
+        from pathlib import Path
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            pasta_raw = Path(tmp) / "ERS_IC_NIC_RAW_erro"
+            pasta_raw.mkdir()
+            out_json = pasta_raw / "resultado.json"
+            out_json.write_text(
+                json.dumps({"ok": False, "error": "OPERAÇÃO CANCELADA PELO USUÁRIO"}),
+                encoding="utf-8",
+            )
+
+            fake = MagicMock()
+            fake._raw_progress_json = str(pasta_raw / "progresso.json")
+            fake._raw_out_json = str(out_json)
+            fake._raw_device = r"\\.\PhysicalDrive9"
+            fake._raw_caminho_imagem = ""
+            fake._raw_metodo_escolhido = "Hash RAW"
+
+            with patch("extrator.ui.janela_principal.QApplication.processEvents"):
+                JanelaHashes._poll_raw_hash_status(fake)
+
+            fake.barra_arquivo.setValue.assert_called_with(0)
+            fake.barra_total.setValue.assert_called_with(0)
+            fake.lbl_progresso_arquivo.setText.assert_called_with(
+                "Progresso do Arquivo Atual: Cancelado / Erro"
+            )
+            fake.lbl_progresso_total.setText.assert_called_with("Progresso RAW - Cancelado / Erro")
+            fake.btn_cancelar.setEnabled.assert_called_with(False)
+
+
 if __name__ == "__main__":
     unittest.main()
