@@ -3982,13 +3982,6 @@ class JanelaHashes(UiClassicaMixin, UiModernaMixin, QWidget):
         self.processar_arquivos(arquivos_encontrados, info_drive, texto_custodia, caminhos_iniciais)
 
     def processar_arquivos(self, lista_arquivos, info_drive=None, texto_custodia="", caminhos_iniciais=None):
-        # Carrega a base de mimetypes do disco apenas uma vez antes da extração em lote iniciar
-        inicializar_mimetypes(self.texto_saida)
-
-        # Garante que as barras de progresso apareçam ao iniciar o processamento
-        if hasattr(self, 'container_progresso'):
-            self.container_progresso.show()
-
         # ---> CHECAGEM DE ALGORITMOS PRESENTES NA LISTA DE VALIDAÇÃO DE CADEIA DE CUSTÓDIA <---
         texto_custodia = self._verificar_pre_extracao_custodia(texto_custodia)
         if texto_custodia is None:
@@ -4057,6 +4050,10 @@ class JanelaHashes(UiClassicaMixin, UiModernaMixin, QWidget):
             self._restaurar_hashes_anteriores()
             return
 
+        # Garante que as barras de progresso apareçam apenas quando a extração realmente iniciar
+        if hasattr(self, 'container_progresso'):
+            self.container_progresso.show()
+
         self.travar_interface()
 
         self.cancelar_operacao = False
@@ -4079,6 +4076,9 @@ class JanelaHashes(UiClassicaMixin, UiModernaMixin, QWidget):
         palavra_arq_inicio = "arquivo" if total_arquivos == 1 else "arquivos"
         self.texto_saida.append(f"{NOME_APP} - versão {VERSAO_APP}")
         self.texto_saida.append(f"Processando {total_arquivos} {palavra_arq_inicio}...\n")
+
+        # Carrega a base de mimetypes após o prompt de histórico/clear para preservar eventual aviso forense
+        inicializar_mimetypes(self.texto_saida)
 
         if erros_varredura:
             self.texto_saida.append("⚠️ AVISO: Alguns diretórios não puderam ser percorridos na varredura:")

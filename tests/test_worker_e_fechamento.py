@@ -934,6 +934,64 @@ class TestTravarInterfaceEGuardas(unittest.TestCase):
             mock_worker_upd.assert_not_called()
             fake.texto_saida.clear.assert_not_called()
 
+    def test_primeira_extracao_sem_mime_types_nao_abre_prompt_historico_e_preserva_aviso(self):
+        """Valida que inicializar_mimetypes roda após clear() sem disparar falso alerta de resultados anteriores."""
+        from pathlib import Path
+        import tempfile
+        from extrator.forense import bibliotecas as mod_bib
+
+        class TextoFake:
+            def __init__(self, mem):
+                self._mem = mem
+
+            def append(self, texto):
+                self._mem.append(texto)
+
+            def clear(self):
+                self._mem.clear()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            arq = Path(tmp) / "evidencia.txt"
+            arq.write_text("conteudo", encoding="utf-8")
+
+            fake = MagicMock()
+            fake._relatorio_memoria = ["Mensagem inicial"]
+            fake.texto_saida = TextoFake(fake._relatorio_memoria)
+            fake._verificar_pre_extracao_custodia.return_value = ""
+            chk_sha = MagicMock()
+            chk_sha.isChecked.return_value = True
+            fake.chk_hashes = {"SHA-256": chk_sha}
+            fake.chk_metadados.isChecked.return_value = False
+            fake.chk_metadados_raw.isChecked.return_value = False
+            fake.chk_nfe.isChecked.return_value = False
+            fake._erros_varredura_recentes = []
+
+            with (
+                patch.object(mod_bib, "_MIME_TYPES_CARREGADO", False),
+                patch.object(mod_bib, "BASE_DIR", Path(tmp)),
+                patch("extrator.ui.janela_principal.QMessageBox") as mock_msg,
+                patch("extrator.ui.janela_principal.WorkerExtracao"),
+            ):
+                JanelaHashes.processar_arquivos(fake, [str(arq)])
+
+            # Não abriu prompt de "Resultados Anteriores Encontrados"
+            mock_msg.assert_not_called()
+            # O aviso forense sobre mime.types ausente permaneceu visível após o clear() inicial
+            texto_final = "\n".join(fake._relatorio_memoria)
+            self.assertIn("Arquivo 'magic/mime.types' ausente!", texto_final)
+            fake.container_progresso.show.assert_called_once()
+
+    def test_cancelar_pre_extracao_custodia_nao_exibe_barras_de_progresso(self):
+        """Confirma que cancelar na validação prévia de custódia não exibe container_progresso nem carrega mimetypes."""
+        fake = MagicMock()
+        fake._verificar_pre_extracao_custodia.return_value = None
+
+        with patch("extrator.ui.janela_principal.inicializar_mimetypes") as mock_init_mime:
+            JanelaHashes.processar_arquivos(fake, ["arquivo.txt"], texto_custodia="abc")
+
+        fake.container_progresso.show.assert_not_called()
+        mock_init_mime.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()
