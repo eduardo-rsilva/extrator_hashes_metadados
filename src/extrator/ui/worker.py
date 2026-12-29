@@ -376,17 +376,18 @@ class WorkerExtracao(QThread):
                     mimes_fiscais = ['application/pdf', 'wordprocessingml', 'spreadsheetml', 'text/',
                                      'message/rfc822', 'application/xml', 'application/json']
                     extensoes_fiscais = ('xml', 'pdf', 'docx', 'xlsx', 'txt', 'csv', 'json', 'log', 'eml')
+                    ext_arquivo = os.path.splitext(os.path.basename(arquivo))[1].lstrip('.').lower()
 
                     # Verifica se o Magic Byte aponta para um formato extraível OU se a extensão bate (fallback)
-                    is_fiscal = (any(
-                        m in mime_real for m in mimes_fiscais) if mime_real else False) or arquivo.lower().endswith(
-                        extensoes_fiscais)
+                    is_fiscal = (
+                        any(m in mime_real for m in mimes_fiscais) if mime_real else False
+                    ) or (ext_arquivo in extensoes_fiscais)
 
                     if is_fiscal:
                         # --- DETECÇÃO DE EXTENSÃO DISFARÇADA EXCLUSIVA PARA NFE ---
                         # Só exibe se os metadados estiverem desligados (para não gerar aviso duplicado na tela)
                         if not (self.extrair_meta or self.extrair_raw) and mime_real:
-                            ext_orig = arquivo.lower().split('.')[-1] if '.' in arquivo else "sem_extensao"
+                            ext_orig = ext_arquivo
                             ext_real = ext_orig
 
                             # Traduz o MIME para a extensão correta
@@ -402,11 +403,13 @@ class WorkerExtracao(QThread):
                             if ext_orig != ext_real and ext_real in extensoes_fiscais:
                                 cabecalho_hex = resultado.get('cabecalho_hex', 'VAZIO')
                                 mime_upper = mime_real.upper()
+                                ext_apresentada = f".{ext_orig}" if ext_orig else "(sem extensão)"
+                                rotulo_ext_orig = ext_orig.upper() if ext_orig else "(SEM EXTENSÃO)"
 
                                 self.sig_texto_append.emit("")
                                 self.sig_texto_append.emit(
                                     "⚠️ ALERTA FORENSE: POSSÍVEL ADULTERAÇÃO DE EXTENSÃO DETECTADA (Magic Bytes) ⚠️")
-                                self.sig_texto_append.emit(f" ↳ Extensão Apresentada: .{ext_orig.lower()}")
+                                self.sig_texto_append.emit(f" ↳ Extensão Apresentada: {ext_apresentada}")
                                 self.sig_texto_append.emit(f" ↳ Formato Estrutural Detectado: {mime_upper}")
                                 self.sig_texto_append.emit(f" ↳ Primeiros Bytes (Offset 0): {cabecalho_hex}")
                                 self.sig_texto_append.emit(
@@ -415,7 +418,7 @@ class WorkerExtracao(QThread):
                                     f" ↳ Informação: A varredura de Notas Fiscais abaixo refere-se à estrutura real do arquivo (formato {mime_upper}).")
 
                                 # Alimenta a estatística de formatos falsos no resumo final do laudo no mesmo padrão do extrator avançado
-                                alerta_falso = f"{ext_orig.upper()} (Possível formato real: {mime_upper})"
+                                alerta_falso = f"{rotulo_ext_orig} (Possível formato real: {mime_upper})"
                                 self.contagem_extensoes_falsas[alerta_falso] = self.contagem_extensoes_falsas.get(
                                     alerta_falso, 0) + 1
                         # --- FIM DA DETECÇÃO ---

@@ -41,6 +41,58 @@ class TestWorkerCancelamento(unittest.TestCase):
         self.assertFalse(worker.nuvem_resposta)
         t.join(timeout=2)
 
+    def test_alerta_extensao_disfarcada_nfe_ignora_ponto_em_nome_de_pasta(self):
+        """Valida que um PDF sem extensão dentro de pasta com ponto ('Dr. Joao') exibe '(sem extensão)' no alerta NF-e."""
+        from pathlib import Path
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            pasta = Path(tmp) / "Dr. Joao"
+            pasta.mkdir(parents=True, exist_ok=True)
+            arq = pasta / "DANFE"
+            arq.write_bytes(b"%PDF-1.4\n%conteudo de teste\n")
+
+            worker = WorkerExtracao(
+                lista_arquivos=[str(arq)],
+                info_drive=None,
+                texto_custodia="",
+                veio_de_pdf=False,
+                algos_selecionados=["SHA-256"],
+                extrair_meta=False,
+                extrair_raw=False,
+                extrair_nfe=True,
+            )
+
+            linhas_emitidas = []
+            worker.sig_texto_append.connect(linhas_emitidas.append)
+
+            resultado_fake = {
+                "sucesso": True,
+                "hashes": {"SHA-256": "AA" * 32},
+                "bytes": arq.stat().st_size,
+                "mb": arq.stat().st_size / (1024 * 1024),
+                "data": "01/01/2026 00:00:00",
+                "entropia": "4.2000 (Entropia normal)",
+                "arquivo_vazio": False,
+                "mime_real": "application/pdf",
+                "cabecalho_hex": "25 50 44 46",
+            }
+
+            with (
+                patch.object(worker, "_obter_metadados_e_hashes_worker", return_value=resultado_fake),
+                patch.object(worker, "_extrair_dados_nfe", return_value=None),
+            ):
+                worker.run()
+
+            saida = "\n".join(linhas_emitidas)
+            self.assertIn("Extensão Apresentada: (sem extensão)", saida)
+            self.assertNotIn("Extensão Apresentada: .", saida)
+            self.assertNotIn(".sem_extensao", saida)
+            self.assertEqual(
+                worker.contagem_extensoes_falsas.get("(SEM EXTENSÃO) (Possível formato real: APPLICATION/PDF)"),
+                1,
+            )
+
 
 class TestCloseEventProcessamentoAtivo(unittest.TestCase):
     """Valida a proteção de encerramento em JanelaHashes.closeEvent quando há extração ou RAW ativos."""
