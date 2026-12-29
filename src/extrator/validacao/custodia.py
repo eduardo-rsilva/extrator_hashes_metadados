@@ -4,6 +4,7 @@ import re
 import zipfile
 import xml.etree.ElementTree as ET
 
+from ..caminhos import obter_caminho_io_windows
 from ..forense.bibliotecas import PdfReader
 
 
@@ -41,12 +42,13 @@ def _reunir_hashes_quebrados_pdf(texto: str) -> str:
 
 def extrair_texto_arquivo_referencia(caminho: str) -> str:
     """Extrai texto de laudos/listagens de referência (PDF, DOCX, XLSX ou texto puro) sem depender de UI."""
-    extensao = caminho.lower().split('.')[-1]
+    extensao = os.path.splitext(caminho)[1].lstrip('.').lower()
+    caminho_io = obter_caminho_io_windows(caminho)
     texto_extraido = ""
 
     # 1. LEITURA DE PDF
     if extensao == 'pdf':
-        reader = PdfReader(caminho)
+        reader = PdfReader(caminho_io)
         for page in reader.pages:
             texto_pagina = page.extract_text()
             if texto_pagina:
@@ -66,7 +68,7 @@ def extrair_texto_arquivo_referencia(caminho: str) -> str:
     # 2. LEITURA NATIVA DE WORD MODERNO (DOCX)
     elif extensao == 'docx':
         try:
-            with zipfile.ZipFile(caminho) as z:
+            with zipfile.ZipFile(caminho_io) as z:
                 xml_content = z.read('word/document.xml')
                 tree = ET.fromstring(xml_content)
                 textos = []
@@ -86,7 +88,7 @@ def extrair_texto_arquivo_referencia(caminho: str) -> str:
     # 3. LEITURA NATIVA DE EXCEL MODERNO (XLSX)
     elif extensao == 'xlsx':
         try:
-            with zipfile.ZipFile(caminho) as z:
+            with zipfile.ZipFile(caminho_io) as z:
                 textos = []
                 # No Excel, os textos das células ficam salvos no sharedStrings.xml
                 if 'xl/sharedStrings.xml' in z.namelist():
@@ -121,7 +123,7 @@ def extrair_texto_arquivo_referencia(caminho: str) -> str:
         for codificacao in codificacoes_para_tentar:
             try:
                 # Tenta ler estritamente com a codificação atual da lista
-                with open(caminho, 'r', encoding=codificacao) as f:
+                with open(caminho_io, 'r', encoding=codificacao) as f:
                     texto_extraido = f.read()
                 texto_lido = True
                 break  # Se leu sem erro, quebra o loop
@@ -130,7 +132,7 @@ def extrair_texto_arquivo_referencia(caminho: str) -> str:
 
         # Se todas as tentativas falharem, faz a leitura forçada substituindo os erros
         if not texto_lido:
-            with open(caminho, 'r', encoding='utf-8', errors='replace') as f:
+            with open(caminho_io, 'r', encoding='utf-8', errors='replace') as f:
                 texto_extraido = f.read()
 
     return texto_extraido

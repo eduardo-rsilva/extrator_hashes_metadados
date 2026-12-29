@@ -15,7 +15,7 @@ import zlib
 from PySide6.QtCore import QThread, Signal
 
 from ..aquisicao.win32_raw import DRIVE_CDROM, get_drive_type
-from ..caminhos import obter_caminho_curto_dos, obter_caminho_longo
+from ..caminhos import obter_caminho_io_windows, obter_caminho_longo
 from ..constantes import MAPA_MODELO_DETALHADO, MAPA_UF
 from ..forense.bibliotecas import obter_motor_magic
 from ..forense.hashing import detectar_arquivo_vazio
@@ -83,7 +83,7 @@ class WorkerExtracao(QThread):
 
     # noinspection PyTypeChecker
     def _obter_metadados_e_hashes_worker(self, caminho_arquivo, algos_selecionados, extrair_metadados=False, extrair_nfe=False) -> dict[str, Any]:
-        caminho_seguro = obter_caminho_curto_dos(caminho_arquivo)
+        caminho_seguro = obter_caminho_io_windows(caminho_arquivo)
 
         try:
             stat_info = os.lstat(caminho_seguro)

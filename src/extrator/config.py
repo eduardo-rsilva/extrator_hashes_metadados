@@ -5,7 +5,7 @@ import traceback
 from pathlib import Path
 from cryptography.fernet import Fernet
 
-from .caminhos import BASE_DIR, obter_caminho_curto_dos
+from .caminhos import BASE_DIR, obter_caminho_io_windows
 from .constantes import EMAIL_CONTATO, NOME_APP, VERSAO_APP
 
 CONFIG_FILE = BASE_DIR / "config.dat"
@@ -18,7 +18,7 @@ def salvar_config(config):
     try:
         dados_json = json.dumps(config).encode('utf-8')
         dados_cripto = cipher.encrypt(dados_json)
-        with open(CONFIG_FILE, 'wb') as f:
+        with open(obter_caminho_io_windows(str(CONFIG_FILE)), 'wb') as f:
             f.write(dados_cripto)
     except Exception as e:
         print(f"Erro ao salvar config: {e}")
@@ -26,10 +26,9 @@ def salvar_config(config):
 
 def carregar_config():
     """Carrega e descriptografa a configuração, retorna dict vazio se falhar."""
-    if not CONFIG_FILE.exists():
-        return {}
+    caminho_cfg = obter_caminho_io_windows(str(CONFIG_FILE))
     try:
-        with open(CONFIG_FILE, 'rb') as f:
+        with open(caminho_cfg, 'rb') as f:
             dados_cripto = f.read()
         dados_json = cipher.decrypt(dados_cripto)
         return json.loads(dados_json.decode('utf-8'))
@@ -48,7 +47,7 @@ def gravar_crash_log(exc_type, exc_value, exc_traceback) -> Path:
     nome_arquivo = f"crash_log_{str_arquivo_data}.txt"
     caminho_log = BASE_DIR / nome_arquivo
 
-    caminho_log_seguro = obter_caminho_curto_dos(str(caminho_log))
+    caminho_log_seguro = obter_caminho_io_windows(str(caminho_log))
 
     # 3. Extrai a trilha completa do erro
     log_msg = "".join(traceback.format_exception(exc_type, exc_value, exc_traceback))

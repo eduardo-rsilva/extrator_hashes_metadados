@@ -7,7 +7,7 @@ import re
 import struct
 import subprocess
 
-from ..caminhos import obter_caminho_curto_dos
+from ..caminhos import obter_caminho_io_windows
 
 
 def listar_discos_fisicos_windows() -> list[dict]:
@@ -217,7 +217,7 @@ def detectar_ads_windows(caminho_arquivo):
     if os.name != 'nt':
         return []
 
-    caminho_seguro = obter_caminho_curto_dos(caminho_arquivo)
+    caminho_seguro = obter_caminho_io_windows(caminho_arquivo)
 
     streams_ocultos = []
 
@@ -297,8 +297,8 @@ def detectar_ads_windows(caminho_arquivo):
                     # 2. Tenta ler o conteúdo interno do ADS se for pequeno (< 50 KB)
                     if 0 < tamanho < 51200:
                         try:
-                            # O caminho do stream é a junção do arquivo base + o nome do stream
-                            caminho_stream = f"{caminho_arquivo}{nome_stream}"
+                            # O caminho do stream é a junção do caminho seguro (suporta MAX_PATH) + o nome do stream
+                            caminho_stream = f"{caminho_seguro}{nome_stream}"
 
                             # Abre em modo texto, ignorando erros se for um arquivo binário
                             with open(caminho_stream, 'r', encoding='utf-8', errors='ignore') as f:

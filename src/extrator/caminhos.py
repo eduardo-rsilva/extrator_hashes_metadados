@@ -55,6 +55,44 @@ def obter_entrypoint_script() -> str:
     return str(BASE_DIR / "extrator_hashes_metadados.py")
 
 
+def _aplicar_prefixo_estendido_win(caminho_norm: str) -> str:
+    """Injeta prefixo estendido Win32 (``\\\\?\\`` ou ``\\\\?\\UNC\\``) sem duplicar."""
+    if caminho_norm.startswith('\\\\?\\') or caminho_norm.startswith('\\\\.\\'):
+        return caminho_norm
+    if caminho_norm.startswith('\\\\'):
+        return '\\\\?\\UNC\\' + caminho_norm[2:]
+    return '\\\\?\\' + caminho_norm
+
+
+def _remover_prefixo_estendido_win(caminho: str) -> str:
+    """Remove prefixo estendido Win32 (``\\\\?\\`` / ``\\\\?\\UNC\\``) para exibição limpa."""
+    if caminho.startswith('\\\\?\\UNC\\'):
+        return '\\\\' + caminho[8:]
+    if caminho.startswith('\\\\?\\'):
+        return caminho[4:]
+    return caminho
+
+
+def obter_caminho_io_windows(caminho: str) -> str:
+    """Prepara caminho absoluto para APIs Python/Win32 (open, os.lstat, os.walk, zipfile, FindFirstStreamW).
+
+    No Windows, aplica automaticamente o prefixo estendido ``\\\\?\\`` (ou ``\\\\?\\UNC\\``)
+    quando o caminho se aproxima ou excede ``MAX_PATH`` (>= 240 chars), garantindo leitura e escrita
+    mesmo em volumes sem nomes curtos 8.3 e com ``LongPathsEnabled=0``.
+    """
+    if os.name != 'nt' or not caminho:
+        return caminho
+
+    if caminho.startswith('\\\\?\\') or caminho.startswith('\\\\.\\'):
+        return caminho
+
+    caminho_norm = os.path.abspath(os.path.normpath(caminho))
+    if len(caminho_norm) < 240:
+        return caminho_norm
+
+    return _aplicar_prefixo_estendido_win(caminho_norm)
+
+
 def obter_caminho_curto_dos(caminho_absoluto: str) -> str:
     """Converte um caminho com acentos para o formato curto (8.3) seguro para bibliotecas C/C++.
        Suporta limite MAX_PATH e contorna quebra de pastas acentuadas que ainda não existem."""
@@ -70,27 +108,19 @@ def obter_caminho_curto_dos(caminho_absoluto: str) -> str:
 
     # Normaliza e injeta o prefixo UNC nativo para blindar contra o limite MAX_PATH
     caminho_norm = os.path.abspath(os.path.normpath(caminho_absoluto))
-
-    # Usa escape duplo tradicional (\\) em vez de raw string para evitar SyntaxError
-    if not caminho_norm.startswith('\\\\?\\') and not caminho_norm.startswith('\\\\.\\'):
-        caminho_ext = '\\\\?\\' + caminho_norm
-    else:
-        caminho_ext = caminho_norm
+    caminho_ext = _aplicar_prefixo_estendido_win(caminho_norm)
 
     def extrair_curto(path_in):
         tamanho = _GetShortPathNameW(path_in, None, 0)
         if tamanho > 0:
             buffer = ctypes.create_unicode_buffer(tamanho)
             _GetShortPathNameW(path_in, buffer, tamanho)
-            res = buffer.value
             # Remove o \\?\ pois ferramentas antigas em C++ engasgam com esse prefixo visível
-            if res.startswith('\\\\?\\'):
-                return res[4:]
-            return res
+            return _remover_prefixo_estendido_win(buffer.value)
         return None
 
     # Caso 1: O arquivo/diretório já existe
-    if os.path.exists(caminho_norm):
+    if os.path.exists(caminho_ext):
         return extrair_curto(caminho_ext) or caminho_norm
 
     # Caso 2: O arquivo ainda será gerado (ex: destino da imagem .E01)
@@ -117,23 +147,16 @@ def obter_caminho_longo(caminho_curto: str) -> str:
     _GetLongPathNameW.argtypes = [wintypes.LPCWSTR, wintypes.LPWSTR, wintypes.DWORD]
     _GetLongPathNameW.restype = wintypes.DWORD
 
-    caminho_norm = os.path.abspath(os.path.normpath(caminho_curto))
-
-    # Injeta o prefixo UNC para burlar o limite de 260 caracteres do Windows
-    if not caminho_norm.startswith('\\\\?\\') and not caminho_norm.startswith('\\\\.\\'):
-        caminho_ext = '\\\\?\\' + caminho_norm
-    else:
-        caminho_ext = caminho_norm
+    caminho_limpo = _remover_prefixo_estendido_win(caminho_curto)
+    caminho_norm = os.path.abspath(os.path.normpath(caminho_limpo))
+    caminho_ext = _aplicar_prefixo_estendido_win(caminho_norm)
 
     tamanho = _GetLongPathNameW(caminho_ext, None, 0)
     if tamanho > 0:
         buffer = ctypes.create_unicode_buffer(tamanho)
         _GetLongPathNameW(caminho_ext, buffer, tamanho)
-        res = buffer.value
         # Remove o prefixo \\?\ antes de devolver para a interface ficar limpa
-        if res.startswith('\\\\?\\'):
-            return res[4:]
-        return res
+        return _remover_prefixo_estendido_win(buffer.value)
 
     return caminho_norm
 

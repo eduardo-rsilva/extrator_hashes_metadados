@@ -21,8 +21,8 @@ class TestExiftoolHelper(unittest.TestCase):
     """Valida a montagem de comandos, tratamento de erros e timeouts do helper _executar_exiftool."""
 
     def test_montagem_comando_flags_padrao_e_creationflags(self):
-        """Confirma que _executar_exiftool envia as flags forenses padrão, UTF-8, timeout e CREATE_NO_WINDOW."""
-        payload = [{"SourceFile": "C:/EVIDEN~1/FOTO~1.JPG", "EXIF:Model": "Canon EOS"}]
+        """Confirma envio das flags UTF-8 (-@ -), caminho via stdin, timeout e CREATE_NO_WINDOW."""
+        payload = [{"SourceFile": "C:/Evidência 🔥/Foto — 01.jpg", "EXIF:Model": "Canon EOS"}]
         fake_proc = subprocess.CompletedProcess(
             args=["exiftool"],
             returncode=0,
@@ -32,7 +32,7 @@ class TestExiftoolHelper(unittest.TestCase):
         with patch("extrator.forense.metadados.subprocess.run", return_value=fake_proc) as mock_run:
             meta = _executar_exiftool(
                 r"C:\exiftool\exiftool.exe",
-                r"C:\EVIDEN~1\FOTO~1.JPG",
+                r"C:\Evidência 🔥\Foto — 01.jpg",
                 timeout=20,
             )
 
@@ -41,9 +41,10 @@ class TestExiftoolHelper(unittest.TestCase):
         cmd_chamado = mock_run.call_args.args[0]
         self.assertEqual(
             cmd_chamado,
-            [r"C:\exiftool\exiftool.exe", *_EXIFTOOL_FLAGS_PADRAO, r"C:\EVIDEN~1\FOTO~1.JPG"],
+            [r"C:\exiftool\exiftool.exe", *_EXIFTOOL_FLAGS_PADRAO],
         )
         kwargs = mock_run.call_args.kwargs
+        self.assertEqual(kwargs["input"], "C:\\Evidência 🔥\\Foto — 01.jpg\n")
         self.assertTrue(kwargs["capture_output"])
         self.assertEqual(kwargs["encoding"], "utf-8")
         self.assertEqual(kwargs["errors"], "replace")
@@ -60,6 +61,7 @@ class TestExiftoolHelper(unittest.TestCase):
 
         self.assertEqual(meta, {"File:FileType": "JPEG"})
         self.assertEqual(mock_run.call_args.args[0], ["exiftool.exe", "-j", "-G", "img.jpg"])
+        self.assertIsNone(mock_run.call_args.kwargs["input"])
         self.assertEqual(mock_run.call_args.kwargs["timeout"], 10)
 
     def test_returncode_nao_zero_ou_lista_vazia_retorna_none(self):

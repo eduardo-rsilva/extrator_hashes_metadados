@@ -83,9 +83,10 @@ from ..caminhos import (
     ICON_PATH,
     is_running_compiled,
     limpar_arquivos_temporarios as _limpar_arquivos_temporarios,
-    obter_caminho_curto_dos,
     obter_caminho_ewfacquire,
     obter_caminho_exiftool,
+    obter_caminho_io_windows,
+    obter_caminho_longo,
 )
 from ..config import carregar_config, salvar_config
 from ..constantes import (
@@ -1076,7 +1077,7 @@ class JanelaHashes(UiClassicaMixin, UiModernaMixin, QWidget):
 
         # Abre a pasta nova na cara do usuário para ele ver o arquivo
         if os.name == 'nt':
-            os.startfile(pasta_extracao)
+            os.startfile(obter_caminho_longo(pasta_extracao))
 
         # Fecha a versão velha
         QApplication.quit()
@@ -1089,7 +1090,7 @@ class JanelaHashes(UiClassicaMixin, UiModernaMixin, QWidget):
 
             if is_running_compiled():
                 caminho_origem = BASE_DIR / "codigo_fonte_auditoria.zip"
-                caminho_origem_seguro = obter_caminho_curto_dos(str(caminho_origem))
+                caminho_origem_seguro = obter_caminho_io_windows(str(caminho_origem))
                 if not os.path.exists(caminho_origem_seguro):
                     QMessageBox.warning(
                         self,
@@ -1110,7 +1111,7 @@ class JanelaHashes(UiClassicaMixin, UiModernaMixin, QWidget):
                 if caminho_destino:
                     if not caminho_destino.lower().endswith(".zip"):
                         caminho_destino += ".zip"
-                    caminho_destino_seguro = obter_caminho_curto_dos(caminho_destino)
+                    caminho_destino_seguro = obter_caminho_io_windows(caminho_destino)
                     shutil.copy2(caminho_origem_seguro, caminho_destino_seguro)
                     QMessageBox.information(
                         self,
@@ -1129,7 +1130,7 @@ class JanelaHashes(UiClassicaMixin, UiModernaMixin, QWidget):
                 if caminho_destino:
                     if not caminho_destino.lower().endswith(".zip"):
                         caminho_destino += ".zip"
-                    caminho_destino_seguro = obter_caminho_curto_dos(caminho_destino)
+                    caminho_destino_seguro = obter_caminho_io_windows(caminho_destino)
                     gerar_zip_auditoria_fontes(BASE_DIR, Path(caminho_destino_seguro), VERSAO_APP)
                     QMessageBox.information(
                         self,
@@ -2506,7 +2507,7 @@ class JanelaHashes(UiClassicaMixin, UiModernaMixin, QWidget):
                 # --- GRAVAÇÃO DO ARQUIVO DE AUDITORIA FÍSICO (.TXT) ---
                 if hasattr(self, '_caminho_audit_log') and self._caminho_audit_log:
                     try:
-                        caminho_audit_seguro = obter_caminho_curto_dos(self._caminho_audit_log)
+                        caminho_audit_seguro = obter_caminho_io_windows(self._caminho_audit_log)
                         with open(caminho_audit_seguro, "w", encoding="utf-8") as f_log:
                             f_log.write("=" * 55 + "\n")
                             f_log.write(f"LOG DE AUDITORIA FORENSE - {NOME_APP} - versão {VERSAO_APP}\n")
@@ -2767,7 +2768,7 @@ class JanelaHashes(UiClassicaMixin, UiModernaMixin, QWidget):
                 # Escreve o arquivo de auditoria físico (.txt)
                 if hasattr(self, '_caminho_audit_log') and self._caminho_audit_log:
                     try:
-                        caminho_audit_seguro = obter_caminho_curto_dos(self._caminho_audit_log)
+                        caminho_audit_seguro = obter_caminho_io_windows(self._caminho_audit_log)
                         with open(caminho_audit_seguro, "w", encoding="utf-8") as f_log:
                             f_log.write("=" * 55 + "\n")
                             f_log.write(f"LOG DE AUDITORIA FORENSE - {NOME_APP} - versão {VERSAO_APP}\n")
@@ -3196,7 +3197,7 @@ class JanelaHashes(UiClassicaMixin, UiModernaMixin, QWidget):
         self.btn_limpar_custodia.setEnabled(True)
 
     def obter_metadados_e_hashes(self, caminho_arquivo, algos_selecionados, extrair_metadados=False):
-        caminho_seguro = obter_caminho_curto_dos(caminho_arquivo)
+        caminho_seguro = obter_caminho_io_windows(caminho_arquivo)
 
         try:
             # --- PROTEÇÃO FORENSE: BLOQUEIO DE ARQUIVOS EM NUVEM E ACESSO ---
@@ -3663,7 +3664,7 @@ class JanelaHashes(UiClassicaMixin, UiModernaMixin, QWidget):
         )
 
         if caminho_salvar:
-            caminho_salvar_seguro = obter_caminho_curto_dos(caminho_salvar)
+            caminho_salvar_seguro = obter_caminho_io_windows(caminho_salvar)
             try:
                 with open(caminho_salvar_seguro, 'w', encoding='utf-8') as f:
                     f.write(conteudo)
@@ -3685,7 +3686,7 @@ class JanelaHashes(UiClassicaMixin, UiModernaMixin, QWidget):
                 # Puxa o conteúdo exato que está na memória
                 conteudo = "\n".join(self._relatorio_memoria)
 
-                caminho_seguro = obter_caminho_curto_dos(self._raw_caminho_relatorio_auto)
+                caminho_seguro = obter_caminho_io_windows(self._raw_caminho_relatorio_auto)
 
                 with open(caminho_seguro, 'w', encoding='utf-8') as f:
                     f.write(conteudo)
@@ -3796,7 +3797,7 @@ class JanelaHashes(UiClassicaMixin, UiModernaMixin, QWidget):
 
             try:
                 # 1. Usa o lstat seguro em vez do falho os.path.isdir()
-                st_origem = os.lstat(obter_caminho_curto_dos(caminho_origem))
+                st_origem = os.lstat(obter_caminho_io_windows(caminho_origem))
                 if stat.S_ISDIR(st_origem.st_mode) and os.path.dirname(caminho_origem) == caminho_origem:
                     info_drive = obter_info_volume(caminho_origem)
             except OSError:
@@ -3809,7 +3810,7 @@ class JanelaHashes(UiClassicaMixin, UiModernaMixin, QWidget):
 
             try:
                 # 2. Lê a "casca" do item SEM engatilhar o download em nuvem
-                st_caminho = os.lstat(obter_caminho_curto_dos(caminho))
+                st_caminho = os.lstat(obter_caminho_io_windows(caminho))
             except OSError:
                 continue  # Pula silenciosamente se não tiver permissão para ler
 
@@ -3818,19 +3819,16 @@ class JanelaHashes(UiClassicaMixin, UiModernaMixin, QWidget):
                 arquivos_encontrados.append(caminho)
             elif stat.S_ISDIR(st_caminho.st_mode):
                 if incluir_sub:
-                    # O os.walk no Python 3 moderno lida bem com caminhos longos sozinho
-                    # se o Windows 10 tiver a key de LongPaths ativada, mas para prevenir falhas:
-                    for raiz, _, arquivos in os.walk(obter_caminho_curto_dos(caminho)):
+                    for raiz, _, arquivos in os.walk(obter_caminho_io_windows(caminho)):
                         for arquivo in arquivos:
-                            # os.walk já é seguro nativamente ao separar as listas
-                            caminho_completo = os.path.normpath(os.path.join(raiz, arquivo))
+                            caminho_completo = obter_caminho_longo(os.path.join(raiz, arquivo))
                             arquivos_encontrados.append(caminho_completo)
                 else:
-                    for item in os.listdir(obter_caminho_curto_dos(caminho)):
+                    for item in os.listdir(obter_caminho_io_windows(caminho)):
                         caminho_completo = os.path.normpath(os.path.join(caminho, item))
                         try:
                             # 4. Proteção contra download de arquivo em nuvem ao olhar o que tem dentro da pasta raiz
-                            st_item = os.lstat(obter_caminho_curto_dos(caminho_completo))
+                            st_item = os.lstat(obter_caminho_io_windows(caminho_completo))
                             if stat.S_ISREG(st_item.st_mode):
                                 arquivos_encontrados.append(caminho_completo)
                         except OSError:
@@ -3924,7 +3922,7 @@ class JanelaHashes(UiClassicaMixin, UiModernaMixin, QWidget):
         self.total_bytes_processar = 0
         for arq in lista_arquivos:
             try:
-                self.total_bytes_processar += os.lstat(obter_caminho_curto_dos(arq)).st_size
+                self.total_bytes_processar += os.lstat(obter_caminho_io_windows(arq)).st_size
             except OSError:
                 pass
 

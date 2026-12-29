@@ -17,8 +17,8 @@ from .caminhos import (
     BASE_DIR,
     REPO_ROOT,
     is_running_compiled,
-    obter_caminho_curto_dos,
     obter_caminho_exe,
+    obter_caminho_io_windows,
 )
 from .constantes import (
     DEBUG_MESSAGES,
@@ -222,8 +222,8 @@ def executar_atualizacao_automatica(
         pasta_temp = tempfile.gettempdir()
         caminho_zip = os.path.join(pasta_temp, f"extrator_update_{nova_versao_numeros}.zip")
 
-        pasta_extracao = obter_caminho_curto_dos(pasta_extracao)
-        caminho_zip = obter_caminho_curto_dos(caminho_zip)
+        pasta_extracao = obter_caminho_io_windows(pasta_extracao)
+        caminho_zip = obter_caminho_io_windows(caminho_zip)
 
         # 1. Baixar
         _notificar("📥 1/3 - Baixando a nova versão do GitHub...", processar_eventos=True)

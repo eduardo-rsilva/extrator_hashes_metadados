@@ -8,6 +8,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QPainter, QTextDocument
 from PySide6.QtWidgets import QMessageBox, QTextEdit
 
+from ..caminhos import obter_caminho_io_windows
 from ..validacao.custodia import extrair_texto_arquivo_referencia
 
 
@@ -129,7 +130,7 @@ class TextEditCustodia(QTextEdit):
         # --- CÁLCULO DO HASH (SHA-256) DO ARQUIVO DE REFERÊNCIA ---
         try:
             sha256_ref = hashlib.sha256()
-            with open(caminho, 'rb') as f_hash:
+            with open(obter_caminho_io_windows(caminho), 'rb') as f_hash:
                 while chunk := f_hash.read(65536):
                     sha256_ref.update(chunk)
             self.hash_arquivo_origem = sha256_ref.hexdigest().upper()

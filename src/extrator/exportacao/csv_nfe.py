@@ -3,13 +3,15 @@
 
 import csv
 
+from ..caminhos import obter_caminho_io_windows
 from ..constantes import MAPA_MODELO, MAPA_UF
 
 
 def exportar_notas_fiscais_csv(caminho_arquivo: str, notas_fiscais: list[dict]) -> None:
     """Grava planilha compatível com Excel (CSV UTF-8 BOM) com as notas fiscais extraídas."""
+    caminho_io = obter_caminho_io_windows(caminho_arquivo)
     # utf-8-sig injeta o BOM, forçando o Excel a ler acentos e colunas automaticamente
-    with open(caminho_arquivo, mode='w', newline='', encoding='utf-8-sig') as arquivo_csv:
+    with open(caminho_io, mode='w', newline='', encoding='utf-8-sig') as arquivo_csv:
         writer = csv.writer(arquivo_csv, delimiter=';')
 
         # Cabeçalho da Planilha

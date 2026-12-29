@@ -5,7 +5,7 @@ import html
 import math
 import os
 
-from ..caminhos import obter_caminho_curto_dos
+from ..caminhos import obter_caminho_io_windows
 
 
 def _escapar_xml(valor) -> str:
@@ -54,8 +54,8 @@ def gerar_kml_pontos(coordenadas_gps, dados_kml_sujos: dict) -> str:
 
 
 def salvar_kml_pontos(caminho_salvar: str, coordenadas_gps, dados_kml_sujos: dict) -> None:
-    """Gera e grava o arquivo KML de pontos em disco usando caminho curto DOS seguro."""
-    caminho_salvar_seguro = obter_caminho_curto_dos(caminho_salvar)
+    """Gera e grava o arquivo KML de pontos em disco usando caminho seguro para MAX_PATH."""
+    caminho_salvar_seguro = obter_caminho_io_windows(caminho_salvar)
     conteudo = gerar_kml_pontos(coordenadas_gps, dados_kml_sujos)
     with open(caminho_salvar_seguro, 'w', encoding='utf-8') as f:
         # Junta tudo sem quebras de linha
@@ -124,8 +124,8 @@ def gerar_kml_poligono(pontos: list[tuple[float, float]], dados_kml: dict) -> st
 
 
 def salvar_kml_poligono(caminho_salvar: str, pontos: list[tuple[float, float]], dados_kml: dict) -> None:
-    """Gera e grava o arquivo KML de polígono em disco usando caminho curto DOS seguro."""
-    caminho_salvar_seguro = obter_caminho_curto_dos(caminho_salvar)
+    """Gera e grava o arquivo KML de polígono em disco usando caminho seguro para MAX_PATH."""
+    caminho_salvar_seguro = obter_caminho_io_windows(caminho_salvar)
     conteudo = gerar_kml_poligono(pontos, dados_kml)
     with open(caminho_salvar_seguro, 'w', encoding='utf-8') as f:
         # Junta tudo sem quebras de linha

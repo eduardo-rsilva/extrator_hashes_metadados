@@ -3,13 +3,13 @@ import re
 import zipfile
 import xml.etree.ElementTree as ET
 
-from ..caminhos import obter_caminho_curto_dos
+from ..caminhos import obter_caminho_io_windows
 from ..forense.bibliotecas import HAS_PYPDF, PdfReader
 
 
 def extrair_dados_nfe(caminho_arquivo, mime_real=None):
     """Busca Número e Chave de Acesso de Notas Fiscais mapeando o formato real (Magic Bytes)."""
-    caminho_seguro = obter_caminho_curto_dos(caminho_arquivo)
+    caminho_seguro = obter_caminho_io_windows(caminho_arquivo)
 
     extensao_original = str(caminho_arquivo).lower().split('.')[-1]
     extensao_operacional = extensao_original

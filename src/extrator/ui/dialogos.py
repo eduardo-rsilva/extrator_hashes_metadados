@@ -484,10 +484,10 @@ def exibir_dialogo_sobre(
         
         "<b>1. Extração de Metadados via ExifTool:</b>"
         "<div style='background-color: #2b2b2b; color: #f0f0f0; padding: 6px; border-radius: 4px; font-family: Consolas, monospace; margin-top: 5px; margin-bottom: 5px;'>"
-        "exiftool -charset filename=latin -charset utf8 -j -G -a -ee -api largefilesupport=1 -c \"%+.6f\" \"evidencia.ext\""
+        "exiftool -charset filename=utf8 -charset utf8 -j -G -a -ee -api largefilesupport=1 -c \"%+.6f\" -@ -  (caminho enviado via stdin UTF-8)"
         "</div>"
         "<ul>"
-        "<li><b>-charset:</b> Força a leitura correta de caminhos e nomes com caracteres latinos.</li>"
+        "<li><b>-charset filename=utf8 e -@ -:</b> Recebe o caminho completo em UTF-8 via stdin, garantindo suporte total a caminhos longos, acentos e símbolos Unicode (emojis, travessões e outros alfabetos) mesmo em volumes sem nomes curtos 8.3.</li>"
         "<li><b>-j:</b> Retorna a saída formatada nativamente em JSON para análise segura.</li>"
         "<li><b>-G:</b> Imprime o grupo estrutural ao qual o metadado pertence.</li>"
         "<li><b>-a:</b> Permite a extração de tags duplicadas (ex: trilhas de vídeo múltiplas).</li>"

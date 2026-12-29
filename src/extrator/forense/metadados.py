@@ -11,7 +11,7 @@ import sys
 import xml.etree.ElementTree as ET
 import zipfile
 
-from ..caminhos import obter_caminho_curto_dos, obter_caminho_exiftool
+from ..caminhos import obter_caminho_curto_dos, obter_caminho_exiftool, obter_caminho_io_windows
 from ..constantes import (
     FORMATOS_ATALHOS,
     FORMATOS_AUDIO,
@@ -52,11 +52,12 @@ from .bibliotecas import (
 from .sistema_windows import detectar_ads_windows, identificar_arquitetura_executavel
 
 _EXIFTOOL_FLAGS_PADRAO = (
-    "-charset", "filename=latin",
+    "-charset", "filename=utf8",
     "-charset", "utf8",
     "-j", "-G", "-a", "-ee",
     "-api", "largefilesupport=1",
     "-c", "%+.6f",
+    "-@", "-",
 )
 
 
@@ -67,18 +68,26 @@ def _executar_exiftool(
     timeout: int = 15,
     args: list[str] | None = None,
 ) -> dict | None:
-    """Executa o ExifTool com as flags forenses padrão e retorna o primeiro objeto JSON (ou None)."""
+    """Executa o ExifTool com as flags forenses padrão (UTF-8 via stdin) e retorna o 1º objeto JSON."""
     flags = list(_EXIFTOOL_FLAGS_PADRAO) if args is None else list(args)
-    cmd = [caminho_exiftool, *flags, caminho_arquivo]
+    usa_argfile_stdin = "-@" in flags
+    if usa_argfile_stdin:
+        cmd = [caminho_exiftool, *flags]
+        stdin_payload = f"{caminho_arquivo}\n"
+    else:
+        cmd = [caminho_exiftool, *flags, caminho_arquivo]
+        stdin_payload = None
+
     processo = subprocess.run(
         cmd,
+        input=stdin_payload,
         capture_output=True,
         encoding="utf-8",
         errors="replace",
         timeout=timeout,
         creationflags=0x08000000 if os.name == "nt" else 0,
     )
-    if processo.returncode == 0:
+    if processo.returncode == 0 and processo.stdout and processo.stdout.strip():
         dados_json = json.loads(processo.stdout)
         if dados_json:
             return dados_json[0]
@@ -87,12 +96,25 @@ def _executar_exiftool(
 
 def obter_metadados_avancados(caminho_arquivo, extrair_raw=False, mime_pre_calculado=None, cabecalho_hex_pre_calculado=None):
     """Distribui o arquivo para o extrator correto baseado na extensão."""
-    # 1. Salva o nome original intacto para extrair extensão real, heurísticas de texto e exibição
-    nome_arquivo_original = os.path.basename(caminho_arquivo)
+    # 1. Salva o caminho/nome originais intactos para extensão, heurísticas, ExifTool UTF-8 e exibição
+    caminho_original = caminho_arquivo
+    nome_arquivo_original = os.path.basename(caminho_original)
     extensao = os.path.splitext(nome_arquivo_original)[1].lstrip('.').lower()
 
-    # 2. Sobrescreve a variável principal para que TODAS as bibliotecas abaixo leiam com segurança
-    caminho_arquivo = obter_caminho_curto_dos(caminho_arquivo)
+    # 2. Caminho seguro para I/O Python/Win32 (preserva \\?\ acima de MAX_PATH mesmo sem 8.3)
+    caminho_arquivo = obter_caminho_io_windows(caminho_original)
+    # 3. Caminho 8.3 dedicado a bibliotecas C/C++ nativas (MediaInfo, OpenCV)
+    caminho_curto_c = obter_caminho_curto_dos(caminho_original)
+    # 4. Caminho Unicode limpo (sem \\?\) enviado via stdin UTF-8 ao ExifTool
+    caminho_exiftool_alvo = (
+        os.path.abspath(os.path.normpath(caminho_original))
+        if os.name == "nt" and caminho_original
+        else caminho_original
+    )
+    if caminho_exiftool_alvo.startswith("\\\\?\\UNC\\"):
+        caminho_exiftool_alvo = "\\\\" + caminho_exiftool_alvo[8:]
+    elif caminho_exiftool_alvo.startswith("\\\\?\\"):
+        caminho_exiftool_alvo = caminho_exiftool_alvo[4:]
 
     metadados_extras = []
     raw_dump = []
@@ -346,7 +368,7 @@ def obter_metadados_avancados(caminho_arquivo, extrair_raw=False, mime_pre_calcu
         # --- TENTATIVA 1: ExifTool (Forense e Completo) ---
         if caminho_exiftool:
             try:
-                meta = _executar_exiftool(caminho_exiftool, caminho_arquivo, timeout=max_wait_time)
+                meta = _executar_exiftool(caminho_exiftool, caminho_exiftool_alvo, timeout=max_wait_time)
                 if meta:
                     exiftool_executado = True
                     if extrair_raw:
@@ -463,7 +485,7 @@ def obter_metadados_avancados(caminho_arquivo, extrair_raw=False, mime_pre_calcu
         # --- PARTE 1: MediaInfo (Dados Estruturais e FPS Exato) ---
         if HAS_PYMEDIAINFO:
             try:
-                media_info = MediaInfo.parse(caminho_arquivo)
+                media_info = MediaInfo.parse(caminho_curto_c)
 
                 if extrair_raw:
                     raw_dump.append("\n=== MEDIAINFO (RAW) ===")
@@ -625,7 +647,7 @@ def obter_metadados_avancados(caminho_arquivo, extrair_raw=False, mime_pre_calcu
             if HAS_CV2:
                 cap = None
                 try:
-                    cap = cv2.VideoCapture(caminho_arquivo)
+                    cap = cv2.VideoCapture(caminho_curto_c)
                     if cap.isOpened():
                         largura = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
                         altura = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
@@ -679,7 +701,7 @@ def obter_metadados_avancados(caminho_arquivo, extrair_raw=False, mime_pre_calcu
         caminho_exiftool = obter_caminho_exiftool()
         if caminho_exiftool:
             try:
-                meta = _executar_exiftool(caminho_exiftool, caminho_arquivo, timeout=20)
+                meta = _executar_exiftool(caminho_exiftool, caminho_exiftool_alvo, timeout=20)
                 if meta:
                     exiftool_executado = True
                     if extrair_raw:
@@ -1252,7 +1274,7 @@ def obter_metadados_avancados(caminho_arquivo, extrair_raw=False, mime_pre_calcu
         # 2. INTEGRAR O MEDIAINFO NO BLOCO DE ÁUDIO
         if HAS_PYMEDIAINFO:
             try:
-                media_info = MediaInfo.parse(caminho_arquivo)
+                media_info = MediaInfo.parse(caminho_curto_c)
 
                 # --- NOVO: Fazer o RAW Dump se o utilizador pediu ---
                 if extrair_raw:
@@ -1283,7 +1305,7 @@ def obter_metadados_avancados(caminho_arquivo, extrair_raw=False, mime_pre_calcu
             caminho_exiftool = obter_caminho_exiftool()
             if caminho_exiftool:
                 try:
-                    meta = _executar_exiftool(caminho_exiftool, caminho_arquivo, timeout=15)
+                    meta = _executar_exiftool(caminho_exiftool, caminho_exiftool_alvo, timeout=15)
                     if meta:
                         exiftool_executado = True
                         if extrair_raw:
@@ -1418,7 +1440,7 @@ def obter_metadados_avancados(caminho_arquivo, extrair_raw=False, mime_pre_calcu
         caminho_exiftool = obter_caminho_exiftool()
         if caminho_exiftool:
             try:
-                meta = _executar_exiftool(caminho_exiftool, caminho_arquivo, timeout=15)
+                meta = _executar_exiftool(caminho_exiftool, caminho_exiftool_alvo, timeout=15)
                 if meta:
                     exiftool_executado = True
                     if extrair_raw:
@@ -1470,7 +1492,7 @@ def obter_metadados_avancados(caminho_arquivo, extrair_raw=False, mime_pre_calcu
         caminho_exiftool_complementar = obter_caminho_exiftool()
         if caminho_exiftool_complementar:
             try:
-                meta_comp = _executar_exiftool(caminho_exiftool_complementar, caminho_arquivo, timeout=15)
+                meta_comp = _executar_exiftool(caminho_exiftool_complementar, caminho_exiftool_alvo, timeout=15)
                 if meta_comp:
                     raw_dump.append("\n=== EXIFTOOL (RAW DUMP COMPLEMENTAR) ===")
                     for k_raw, v_raw in meta_comp.items():
