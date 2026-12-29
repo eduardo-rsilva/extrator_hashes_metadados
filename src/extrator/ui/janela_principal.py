@@ -2997,7 +2997,7 @@ class JanelaHashes(UiClassicaMixin, UiModernaMixin, QWidget):
         self.btn_cancelar.setEnabled(False)
 
         # Força o cancelamento imediato dentro da Thread
-        if hasattr(self, 'worker') and self.worker.isRunning():
+        if hasattr(self, 'worker') and self.worker is not None and self.worker.isRunning():
             self.worker.solicitar_cancelamento()
 
         QApplication.processEvents()
@@ -3183,6 +3183,7 @@ class JanelaHashes(UiClassicaMixin, UiModernaMixin, QWidget):
                     if not self.worker.wait(25000):
                         self.worker.terminate()
                         self.worker.wait(2000)
+                self.worker = None
 
             # Restaura o estado da interface imediatamente após cancelar o processamento para evitar
             # travamento definitivo caso o usuário desista de fechar no aviso do Write-Blocker abaixo
@@ -4387,6 +4388,7 @@ class JanelaHashes(UiClassicaMixin, UiModernaMixin, QWidget):
         self.worker.sig_apagar_ultima_linha.connect(self.apagar_ultima_linha)
         self.worker.sig_perguntar_nuvem.connect(self.responder_pergunta_nuvem)
         self.worker.sig_conclusao.connect(self.finalizar_processamento)
+        self.worker.finished.connect(self.worker.deleteLater)
 
         self.timer_tempo.start(INTERVALO_ATUALIZACAO_BARRA_PREVISAO_PROGRESSO_TOTAL * 1000)
         self.worker.start()
@@ -4536,7 +4538,8 @@ class JanelaHashes(UiClassicaMixin, UiModernaMixin, QWidget):
         btn_nao = msg_box.addButton("Não, manter bloqueio pericial seguro", QMessageBox.ButtonRole.RejectRole)
         msg_box.exec()
 
-        self.worker.responder_nuvem(msg_box.clickedButton() == btn_sim)  # Libera a Thread do Worker para continuar
+        if hasattr(self, 'worker') and self.worker is not None:
+            self.worker.responder_nuvem(msg_box.clickedButton() == btn_sim)  # Libera a Thread do Worker para continuar
 
     def finalizar_processamento(self, payload):
         """Slot chamado automaticamente quando o Worker conclui o laço for principal."""
@@ -4680,6 +4683,16 @@ class JanelaHashes(UiClassicaMixin, UiModernaMixin, QWidget):
 
         scrollbar = self.texto_saida.verticalScrollBar()
         scrollbar.setValue(scrollbar.maximum())
+
+        # Garante que a QThread concluiu a saída de run() em C++ antes de destravar a GUI para nova extração
+        worker_atual = getattr(self, 'worker', None)
+        if worker_atual is not None:
+            try:
+                if worker_atual.isRunning():
+                    worker_atual.wait(2000)
+            except RuntimeError:
+                pass
+            self.worker = None
 
         self.destravar_interface()
 

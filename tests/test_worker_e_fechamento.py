@@ -151,6 +151,7 @@ class TestCloseEventProcessamentoAtivo(unittest.TestCase):
     def test_close_event_cancela_worker_e_aguarda_termino_ao_confirmar_fechamento(self):
         """Confirma cancelamento, parada de timers e espera limpa da QThread (worker.wait) antes de fechar a janela."""
         fake = self._criar_fake_janela(worker_rodando=True, raw_ativo=False)
+        worker_ref = fake.worker
         event = MagicMock()
 
         btn_cancelar = object()
@@ -164,8 +165,9 @@ class TestCloseEventProcessamentoAtivo(unittest.TestCase):
 
         fake.acao_cancelar.assert_called_once()
         fake.timer_tempo.stop.assert_called_once()
-        fake.worker.wait.assert_called_once_with(25000)
-        fake.worker.terminate.assert_not_called()
+        worker_ref.wait.assert_called_once_with(25000)
+        worker_ref.terminate.assert_not_called()
+        self.assertIsNone(fake.worker)
         fake.timer_wb.stop.assert_called_once()
         event.accept.assert_called_once()
         event.ignore.assert_not_called()
@@ -173,6 +175,7 @@ class TestCloseEventProcessamentoAtivo(unittest.TestCase):
     def test_close_event_cancela_raw_e_para_raw_timer_ao_confirmar_fechamento(self):
         """Confirma que confirmar fechamento com RAW ativo aciona acao_cancelar() (flag) e para o _raw_timer."""
         fake = self._criar_fake_janela(worker_rodando=False, raw_ativo=True)
+        worker_ref = fake.worker
         event = MagicMock()
 
         btn_cancelar = object()
@@ -186,7 +189,8 @@ class TestCloseEventProcessamentoAtivo(unittest.TestCase):
 
         fake.acao_cancelar.assert_called_once()
         fake._raw_timer.stop.assert_called_once()
-        fake.worker.wait.assert_not_called()
+        worker_ref.wait.assert_not_called()
+        self.assertIsNone(fake.worker)
         event.accept.assert_called_once()
 
     def test_close_event_restaura_interface_quando_cancela_processamento_e_desiste_no_write_blocker(self):
@@ -1370,6 +1374,70 @@ class TestProtecaoLinksSimbolicos(unittest.TestCase):
             fake.btn_cancelar.setEnabled.assert_called_with(False)
             fake.lbl_progresso_total.setText.assert_called_with("Progresso RAW - Cancelado / Erro")
             self.assertFalse(pasta_raw.exists())
+
+    def test_ciclo_de_vida_worker_extracao_delete_later_wait_e_cancelamento_seguro(self):
+        """Valida finished->deleteLater no início, wait(2000) antes de destravar na conclusão e acao_cancelar com worker=None."""
+        from pathlib import Path
+        import tempfile
+
+        # 1) processar_arquivos conecta worker.finished a worker.deleteLater
+        with tempfile.TemporaryDirectory() as tmp:
+            arq = Path(tmp) / "evidencia.txt"
+            arq.write_text("ok", encoding="utf-8")
+
+            fake_proc = MagicMock()
+            fake_proc.chk_hashes = {"SHA-256": MagicMock(isChecked=MagicMock(return_value=True))}
+            fake_proc.chk_metadados.isChecked.return_value = False
+            fake_proc.chk_metadados_raw.isChecked.return_value = False
+            fake_proc.chk_nfe.isChecked.return_value = False
+            fake_proc.texto_referencia.toPlainText.return_value = ""
+            fake_proc.texto_referencia.nome_arquivo_origem = None
+            fake_proc._relatorio_memoria = []
+            fake_proc._erros_varredura_recentes = []
+
+            fake_worker = MagicMock()
+            with (
+                patch("extrator.ui.janela_principal.WorkerExtracao", return_value=fake_worker),
+                patch("extrator.ui.janela_principal.inicializar_mimetypes"),
+            ):
+                JanelaHashes.processar_arquivos(fake_proc, [str(arq)])
+
+            fake_worker.finished.connect.assert_called_once_with(fake_worker.deleteLater)
+            fake_worker.start.assert_called_once()
+
+        # 2) finalizar_processamento aguarda worker.wait(2000) e zera self.worker ANTES de destravar_interface()
+        ordem = []
+        fake_fin = MagicMock()
+        fake_fin.video_teve_fps_geral = False
+        fake_fin.video_teve_fps_min_max = False
+        fake_fin.tempo_inicio_total = 0.0
+        fake_fin.chk_metadados.isChecked.return_value = False
+        fake_fin.chk_metadados_raw.isChecked.return_value = False
+        fake_fin.worker = MagicMock()
+        fake_fin.worker.isRunning.return_value = True
+        fake_fin.worker.wait.side_effect = lambda ms: ordem.append(("wait", ms))
+        fake_fin.destravar_interface.side_effect = lambda: ordem.append(("destravar", fake_fin.worker))
+
+        JanelaHashes.finalizar_processamento(
+            fake_fin,
+            {
+                "cancelar_operacao": False,
+                "coordenadas_gps_encontradas": [],
+                "contagem_extensoes": {"TXT": 1},
+                "arquivos_processados_qtd": 1,
+            },
+        )
+
+        self.assertEqual(ordem, [("wait", 2000), ("destravar", None)])
+        self.assertIsNone(fake_fin.worker)
+
+        # 3) acao_cancelar não falha quando self.worker já foi zerado (ex.: cancelando RAW após extração anterior)
+        fake_canc = MagicMock()
+        fake_canc.worker = None
+        fake_canc._raw_cancel_flag = None
+        with patch("extrator.ui.janela_principal.QApplication.processEvents"):
+            JanelaHashes.acao_cancelar(fake_canc)
+        self.assertTrue(fake_canc.cancelar_operacao)
 
 
 if __name__ == "__main__":
