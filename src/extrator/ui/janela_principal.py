@@ -15,7 +15,6 @@ import re
 import shutil
 import stat
 import subprocess
-import sys
 import tempfile
 import time
 import traceback
@@ -3846,8 +3845,8 @@ class JanelaHashes(UiClassicaMixin, UiModernaMixin, QWidget):
             texto_custodia = self.texto_referencia.toPlainText().strip()
         # ----------------------------------------------------------------------
 
-            # Passa a informação do drive (se existir) para o processamento final
-            self.processar_arquivos(arquivos_encontrados, info_drive, texto_custodia, caminhos_iniciais)
+        # Passa a informação do drive (se existir) para o processamento final
+        self.processar_arquivos(arquivos_encontrados, info_drive, texto_custodia, caminhos_iniciais)
 
     def processar_arquivos(self, lista_arquivos, info_drive=None, texto_custodia="", caminhos_iniciais=None):
         # Carrega a base de mimetypes do disco apenas uma vez antes da extração em lote iniciar
