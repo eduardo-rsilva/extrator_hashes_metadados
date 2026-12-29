@@ -219,7 +219,7 @@ class JanelaHashes(UiClassicaMixin, UiModernaMixin, QWidget):
         # --- CHAMA A ROTINA DE NOTAS DO DESENVOLVEDOR ---
         self.checar_notas_desenvolvedor()
 
-        QTimer.singleShot(3000, self.verificar_exibicao_novidades)
+        QTimer.singleShot(3000, self, self.verificar_exibicao_novidades)
 
     def verificar_exibicao_novidades(self):
         """Verifica as configurações e exibe o popup não-modal se for uma versão nova."""
@@ -3880,11 +3880,14 @@ class JanelaHashes(UiClassicaMixin, UiModernaMixin, QWidget):
                         if incluir_sub is None:
                             return
 
-                        QTimer.singleShot(100, lambda: self.coletar_e_processar(caminhos, override_subdirs=incluir_sub))
+                        QTimer.singleShot(100, self, lambda: self.coletar_e_processar(caminhos, override_subdirs=incluir_sub))
                     elif msg_box.clickedButton() == btn_raw:
                         # Redireciona para a janela RAW, passando a raiz para pré-seleção
-                        QTimer.singleShot(100,
-                                          lambda: self.selecionar_unidade_raw(unidade_pre_selecionada=caminho_raiz))
+                        QTimer.singleShot(
+                            100,
+                            self,
+                            lambda: self.selecionar_unidade_raw(unidade_pre_selecionada=caminho_raiz),
+                        )
 
                     return  # Encerra o dropEvent, pois o usuário já tomou a decisão
                     # ----------------------------------------------------
@@ -3900,9 +3903,9 @@ class JanelaHashes(UiClassicaMixin, UiModernaMixin, QWidget):
                 if incluir_sub is None:
                     return
 
-                QTimer.singleShot(100, lambda: self.coletar_e_processar(caminhos, override_subdirs=incluir_sub))
+                QTimer.singleShot(100, self, lambda: self.coletar_e_processar(caminhos, override_subdirs=incluir_sub))
             else:
-                QTimer.singleShot(100, lambda: self.coletar_e_processar(caminhos, override_subdirs=None))
+                QTimer.singleShot(100, self, lambda: self.coletar_e_processar(caminhos, override_subdirs=None))
 
     def copiar_para_area_transferencia(self):
         # Em vez de ler da interface (toPlainText), puxamos do array em memória
@@ -3913,8 +3916,8 @@ class JanelaHashes(UiClassicaMixin, UiModernaMixin, QWidget):
 
             QApplication.clipboard().setText(conteudo_limpo)
             self.btn_copiar.setText("Copiado!")
-            # Agenda a restauração do texto do botão para daqui a 1000ms (1 segundo)
-            QTimer.singleShot(1000, lambda: self.btn_copiar.setText("Copiar Relatório (Ctrl+C)"))
+            # Agenda a restauração do texto do botão para daqui a 1000ms (vinculado ao ciclo de vida do botão)
+            QTimer.singleShot(1000, self.btn_copiar, lambda: self.btn_copiar.setText("Copiar Relatório (Ctrl+C)"))
 
     def salvar_relatorio(self):
         # Em vez de ler da interface (toPlainText), puxamos do array em memória
@@ -3945,11 +3948,10 @@ class JanelaHashes(UiClassicaMixin, UiModernaMixin, QWidget):
                     f.write(conteudo)
 
                 # Feedback visual rápido de sucesso no botão
-                texto_original = self.btn_salvar.text()
                 self.btn_salvar.setText("Salvo com sucesso!")
 
-                # Agenda a mudança de volta para o texto original após 1500 milissegundos
-                QTimer.singleShot(1500, lambda: self.btn_salvar.setText(texto_original))
+                # Agenda a mudança de volta para o texto fixo padrão após 1500ms (evita travar em "Salvo com sucesso!")
+                QTimer.singleShot(1500, self.btn_salvar, lambda: self.btn_salvar.setText("Salvar Relatório em TXT"))
 
             except Exception as e:
                 QMessageBox.critical(self, "Erro", f"Ocorreu um erro ao salvar o relatório:\n{e}")

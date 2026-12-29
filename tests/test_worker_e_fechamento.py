@@ -221,6 +221,40 @@ class TestCloseEventProcessamentoAtivo(unittest.TestCase):
         fake.btn_cancelar.setEnabled.assert_called_with(False)
         self.assertIsNone(fake._raw_cancel_flag)
 
+    def test_copiar_e_salvar_relatorio_usam_single_shot_com_contexto_e_rotulo_fixo(self):
+        """Valida contexto QObject em QTimer.singleShot e que salvar 2x seguidas sempre restaura 'Salvar Relatório em TXT'."""
+        from pathlib import Path
+        import tempfile
+
+        fake = MagicMock()
+        fake._relatorio_memoria = ["Relatório forense válido"]
+        fake.btn_salvar.text.return_value = "Salvo com sucesso!"
+
+        with (
+            patch("extrator.ui.janela_principal.QApplication.clipboard", return_value=MagicMock()),
+            patch("extrator.ui.janela_principal.QTimer.singleShot") as mock_single,
+        ):
+            JanelaHashes.copiar_para_area_transferencia(fake)
+
+        mock_single.assert_called_once()
+        self.assertEqual(mock_single.call_args.args[0], 1000)
+        self.assertIs(mock_single.call_args.args[1], fake.btn_copiar)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            destino = str(Path(tmp) / "relatorio.txt")
+            with (
+                patch("extrator.ui.janela_principal.QFileDialog.getSaveFileName", return_value=(destino, "")),
+                patch("extrator.ui.janela_principal.QTimer.singleShot") as mock_single_save,
+            ):
+                JanelaHashes.salvar_relatorio(fake)
+
+            mock_single_save.assert_called_once()
+            self.assertEqual(mock_single_save.call_args.args[0], 1500)
+            self.assertIs(mock_single_save.call_args.args[1], fake.btn_salvar)
+            # Dispara o callback agendado e garante restauração para o rótulo fixo mesmo com botão já em "Salvo com sucesso!"
+            mock_single_save.call_args.args[2]()
+            fake.btn_salvar.setText.assert_called_with("Salvar Relatório em TXT")
+
     def test_close_event_impede_fechamento_durante_aquisicao_e01_ativa(self):
         """Garante que closeEvent ignora o fechamento com aviso enquanto ewfacquire/ewfverify está ativo."""
         fake = self._criar_fake_janela(worker_rodando=False, raw_ativo=False)
