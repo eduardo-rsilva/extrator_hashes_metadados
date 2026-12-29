@@ -353,6 +353,9 @@ class JanelaHashes(UiClassicaMixin, UiModernaMixin, QWidget):
             self.btn_reabrir_gps.setVisible(False)
 
     def alternar_visual(self):
+        if getattr(self, "processando", False):
+            return
+
         # Verifica se o modo escuro está ativo no momento da troca
         is_dark = hasattr(self, "chk_modo_escuro") and self.chk_modo_escuro.isChecked()
 
@@ -905,6 +908,9 @@ class JanelaHashes(UiClassicaMixin, UiModernaMixin, QWidget):
 
     def _tratar_clique_atualizacao(self, link):
         """Intercepta o clique na barra amarela. Se for o comando de atualizar, roda a rotina."""
+        if getattr(self, "processando", False):
+            return
+
         if link == "atualizar_agora" and hasattr(self, 'url_atualizacao_pendente'):
 
             msg_box = QMessageBox(self)
@@ -953,6 +959,9 @@ class JanelaHashes(UiClassicaMixin, UiModernaMixin, QWidget):
 
     def atualizar_programa_automaticamente(self, url_download_zip, nova_versao):
         """Baixa o ZIP da release e extrai em uma nova pasta ao lado da atual (Side-by-Side) via QThread."""
+        if getattr(self, "processando", False):
+            return
+
         if (
             hasattr(self, "_worker_atualizacao")
             and self._worker_atualizacao is not None
@@ -3254,7 +3263,12 @@ class JanelaHashes(UiClassicaMixin, UiModernaMixin, QWidget):
         if hasattr(self, 'btn_menu_protecao'):
             self.btn_menu_protecao.setEnabled(False)
 
-        # --- BLOQUEIO DE ITENS COMUNS (RODAPÉ E CUSTÓDIA) ---
+        # --- BLOQUEIO DE ITENS COMUNS (RODAPÉ, CUSTÓDIA, VISUAL E ATUALIZAÇÃO) ---
+        if hasattr(self, 'btn_alternar_visual'):
+            self.btn_alternar_visual.setEnabled(False)
+        if hasattr(self, 'lbl_alerta_versao'):
+            self.lbl_alerta_versao.setEnabled(False)
+
         self.btn_limpar.setEnabled(False)
         self.btn_copiar.setEnabled(False)
         self.btn_salvar.setEnabled(False)
@@ -3279,7 +3293,12 @@ class JanelaHashes(UiClassicaMixin, UiModernaMixin, QWidget):
         if hasattr(self, 'btn_menu_protecao'):
             self.btn_menu_protecao.setEnabled(True)
 
-        # --- DESBLOQUEIO DE ITENS COMUNS (RODAPÉ E CUSTÓDIA) ---
+        # --- DESBLOQUEIO DE ITENS COMUNS (RODAPÉ, CUSTÓDIA, VISUAL E ATUALIZAÇÃO) ---
+        if hasattr(self, 'btn_alternar_visual'):
+            self.btn_alternar_visual.setEnabled(True)
+        if hasattr(self, 'lbl_alerta_versao'):
+            self.lbl_alerta_versao.setEnabled(True)
+
         self.btn_limpar.setEnabled(True)
         self.btn_copiar.setEnabled(True)
         self.btn_salvar.setEnabled(True)

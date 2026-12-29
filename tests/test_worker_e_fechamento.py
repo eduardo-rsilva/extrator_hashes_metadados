@@ -896,5 +896,44 @@ class TestWorkerHashingEEntropia(unittest.TestCase):
             self.assertIn("ARQUIVO EM USO", res_erro["erro"])
 
 
+class TestTravarInterfaceEGuardas(unittest.TestCase):
+    """Valida bloqueio de troca de visual e banner de atualização durante processamento ativo."""
+
+    def test_travar_e_destravar_interface_alternam_btn_visual_e_banner_atualizacao(self):
+        """Confirma que travar_interface desabilita btn_alternar_visual/lbl_alerta_versao e destravar_interface reabilita."""
+        fake = MagicMock()
+        fake.janela_gps = None
+
+        JanelaHashes.travar_interface(fake)
+        self.assertTrue(fake.processando)
+        fake.btn_alternar_visual.setEnabled.assert_called_with(False)
+        fake.lbl_alerta_versao.setEnabled.assert_called_with(False)
+
+        JanelaHashes.destravar_interface(fake)
+        self.assertFalse(fake.processando)
+        fake.btn_alternar_visual.setEnabled.assert_called_with(True)
+        fake.lbl_alerta_versao.setEnabled.assert_called_with(True)
+
+    def test_guardas_processando_bloqueiam_alternar_visual_e_atualizacao(self):
+        """Garante que alternar_visual, _tratar_clique_atualizacao e atualizar_programa_automaticamente retornam cedo com processando=True."""
+        fake = MagicMock()
+        fake.processando = True
+        fake.url_atualizacao_pendente = "https://exemplo/release.zip"
+        fake.versao_atualizacao_pendente = "v7.4.0"
+
+        JanelaHashes.alternar_visual(fake)
+        fake.stacked_widget.setCurrentIndex.assert_not_called()
+        fake.salvar_estado_atual.assert_not_called()
+
+        with patch("extrator.ui.janela_principal.QMessageBox") as mock_msg:
+            JanelaHashes._tratar_clique_atualizacao(fake, "atualizar_agora")
+            mock_msg.assert_not_called()
+
+        with patch("extrator.ui.janela_principal.WorkerAtualizacao") as mock_worker_upd:
+            JanelaHashes.atualizar_programa_automaticamente(fake, "https://exemplo/release.zip", "v7.4.0")
+            mock_worker_upd.assert_not_called()
+            fake.texto_saida.clear.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()
