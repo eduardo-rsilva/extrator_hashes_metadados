@@ -230,6 +230,54 @@ class TestArquiteturaEDag(unittest.TestCase):
         )
         self.assertTrue(bool(res.stdout.strip()))
 
+    def test_temas_sem_pyside6_e_worker_sem_qtwidgets_ou_janela_principal(self):
+        """Valida em processos isolados que temas.py não carrega PySide6 e worker.py não carrega QtWidgets/JanelaHashes."""
+        codigo_temas = (
+            "import importlib, sys; "
+            f"sys.path.insert(0, {str(SRC_DIR)!r}); "
+            "importlib.import_module('extrator.ui.temas'); "
+            "assert 'PySide6' not in sys.modules, 'PySide6 carregado em temas.py!'; "
+            "assert 'extrator_hashes_metadados' not in sys.modules, 'Import reverso detectado em temas.py!'; "
+            "print('OK')"
+        )
+        res_temas = subprocess.run(
+            [sys.executable, "-c", codigo_temas],
+            cwd=str(REPO_ROOT),
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        self.assertEqual(
+            res_temas.returncode,
+            0,
+            f"Falha no isolamento de temas.py:\nSTDOUT: {res_temas.stdout}\nSTDERR: {res_temas.stderr}",
+        )
+        self.assertEqual(res_temas.stdout.strip(), "OK")
+
+        codigo_worker = (
+            "import importlib, sys; "
+            f"sys.path.insert(0, {str(SRC_DIR)!r}); "
+            "importlib.import_module('extrator.ui.worker'); "
+            "assert 'PySide6.QtWidgets' not in sys.modules, 'QtWidgets carregado em worker.py!'; "
+            "assert 'PySide6.QtGui' not in sys.modules, 'QtGui carregado em worker.py!'; "
+            "assert 'extrator.ui.janela_principal' not in sys.modules, 'janela_principal importada em worker.py!'; "
+            "assert 'extrator_hashes_metadados' not in sys.modules, 'Import reverso detectado em worker.py!'; "
+            "print('OK')"
+        )
+        res_worker = subprocess.run(
+            [sys.executable, "-c", codigo_worker],
+            cwd=str(REPO_ROOT),
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        self.assertEqual(
+            res_worker.returncode,
+            0,
+            f"Falha no isolamento de worker.py:\nSTDOUT: {res_worker.stdout}\nSTDERR: {res_worker.stderr}",
+        )
+        self.assertEqual(res_worker.stdout.strip(), "OK")
+
 
 class TestWriteBlockerRegistro(unittest.TestCase):
     """Valida leitura e alteração do WriteProtect USB no Registro do Windows via mocks isolados."""

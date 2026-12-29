@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """Testes de cancelamento seguro do WorkerExtracao e encerramento em closeEvent."""
 
+import os
 import threading
 import unittest
 from unittest.mock import MagicMock, patch
@@ -781,6 +782,118 @@ class TestProgressoEtaEStatusRaw(unittest.TestCase):
             self.assertIn("Código Numérico : 87654321", texto_relatorio)
             self.assertIn(f"Díg. Verificador: {dv}", texto_relatorio)
             self.assertNotIn("Código Numérico : 987654321", texto_relatorio)
+
+
+class TestWorkerHashingEEntropia(unittest.TestCase):
+    """Valida hashing, cálculo de entropia, detecção de arquivo vazio e trava msvcrt.locking no WorkerExtracao."""
+
+    def test_obter_metadados_e_hashes_worker_calcula_hashes_entropia_e_arquivo_vazio(self):
+        """Valida CRC32/MD5/SHA-256, baixa e alta entropia, cabeçalho hex e flag arquivo_vazio no worker."""
+        import hashlib
+        from pathlib import Path
+        import tempfile
+        import zlib
+
+        dados_repetitivos = b"A" * 4096
+        dados_alta_entropia = bytes(range(256)) * 16
+
+        with tempfile.TemporaryDirectory() as tmp:
+            arq_rep = Path(tmp) / "repetitivo.bin"
+            arq_ent = Path(tmp) / "alta_entropia.bin"
+            arq_vazio = Path(tmp) / "vazio.bin"
+            arq_rep.write_bytes(dados_repetitivos)
+            arq_ent.write_bytes(dados_alta_entropia)
+            arq_vazio.write_bytes(b"")
+
+            worker = WorkerExtracao(
+                lista_arquivos=[str(arq_rep), str(arq_ent), str(arq_vazio)],
+                info_drive=None,
+                texto_custodia="",
+                veio_de_pdf=False,
+                algos_selecionados=["CRC32", "MD5", "SHA-256"],
+                extrair_meta=True,
+                extrair_raw=False,
+                extrair_nfe=False,
+            )
+
+            motor_falso = MagicMock()
+            motor_falso.from_buffer.return_value = "application/octet-stream"
+
+            with patch("extrator.ui.worker.obter_motor_magic", return_value=motor_falso):
+                res_rep = worker._obter_metadados_e_hashes_worker(
+                    str(arq_rep), ["CRC32", "MD5", "SHA-256"], extrair_metadados=True
+                )
+                res_ent = worker._obter_metadados_e_hashes_worker(
+                    str(arq_ent), ["SHA-256"], extrair_metadados=True
+                )
+                res_vazio = worker._obter_metadados_e_hashes_worker(
+                    str(arq_vazio), ["SHA-256"], extrair_metadados=True
+                )
+
+            self.assertTrue(res_rep["sucesso"])
+            self.assertEqual(
+                res_rep["hashes"]["CRC32"],
+                f"{zlib.crc32(dados_repetitivos) & 0xFFFFFFFF:08X}",
+            )
+            self.assertEqual(
+                res_rep["hashes"]["MD5"],
+                hashlib.md5(dados_repetitivos).hexdigest().upper(),
+            )
+            self.assertEqual(
+                res_rep["hashes"]["SHA-256"],
+                hashlib.sha256(dados_repetitivos).hexdigest().upper(),
+            )
+            self.assertIn("0.0000", res_rep["entropia"])
+            self.assertIn("Baixa entropia", res_rep["entropia"])
+            self.assertTrue(res_rep["cabecalho_hex"].startswith("41 41 41"))
+            self.assertFalse(res_rep["arquivo_vazio"])
+
+            self.assertTrue(res_ent["sucesso"])
+            self.assertIn("8.0000", res_ent["entropia"])
+            self.assertIn("ALERTA: Alta entropia", res_ent["entropia"])
+
+            self.assertTrue(res_vazio["sucesso"])
+            self.assertTrue(res_vazio["arquivo_vazio"])
+            self.assertEqual(res_vazio["cabecalho_hex"], "VAZIO")
+
+    @unittest.skipUnless(os.name == "nt", "Teste específico de msvcrt.locking no Windows")
+    def test_obter_metadados_e_hashes_worker_usa_e_reporta_erro_de_msvcrt_locking(self):
+        """Confirma bloqueio/desbloqueio pareado via msvcrt.locking e retorno de erro quando o arquivo está em uso."""
+        import msvcrt
+        from pathlib import Path
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            arq = Path(tmp) / "evidencia.bin"
+            arq.write_bytes(b"conteudo forense")
+
+            worker = WorkerExtracao(
+                lista_arquivos=[str(arq)],
+                info_drive=None,
+                texto_custodia="",
+                veio_de_pdf=False,
+                algos_selecionados=["SHA-256"],
+                extrair_meta=False,
+                extrair_raw=False,
+                extrair_nfe=False,
+            )
+
+            chamadas_lock = []
+
+            def fake_locking(fd, modo, nbytes):
+                chamadas_lock.append((modo, nbytes))
+
+            with patch("extrator.ui.worker.msvcrt.locking", side_effect=fake_locking):
+                res_ok = worker._obter_metadados_e_hashes_worker(str(arq), ["SHA-256"])
+
+            self.assertTrue(res_ok["sucesso"])
+            self.assertEqual(chamadas_lock, [(msvcrt.LK_NBLCK, 1), (msvcrt.LK_UNLCK, 1)])
+
+            with patch("extrator.ui.worker.msvcrt.locking", side_effect=OSError("em uso")):
+                res_erro = worker._obter_metadados_e_hashes_worker(str(arq), ["SHA-256"])
+
+            self.assertFalse(res_erro["sucesso"])
+            self.assertIn("ARQUIVO EM USO", res_erro["erro"])
 
 
 if __name__ == "__main__":
