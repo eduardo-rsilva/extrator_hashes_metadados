@@ -373,5 +373,114 @@ class TestResilienciaParsersMetadados(unittest.TestCase):
             self.assertIn("Total exato de vértices/pontos únicos mapeados: 1", rel_kml)
 
 
+class TestConteineresMascaradosEHeuristicaLavagem(unittest.TestCase):
+    """Valida inspeção profunda de contêineres ZIP/OLE mascarados e heurística de lavagem de metadados."""
+
+    def test_inspecao_profunda_conteiner_zip_identifica_docx_xlsx_pptx_e_apk_mascarados(self):
+        """Renomeia contêineres ZIP (.docx/.xlsx/.pptx/.apk) para .jpg e valida diagnóstico interno e extensao_falsa_detectada."""
+        casos = [
+            ("word/document.xml", "DOCX"),
+            ("xl/workbook.xml", "XLSX"),
+            ("ppt/presentation.xml", "PPTX"),
+            ("AndroidManifest.xml", "APK"),
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            for entrada_zip, formato_esperado in casos:
+                with self.subTest(formato=formato_esperado):
+                    arq = Path(tmp) / f"disfarcado_{formato_esperado.lower()}.jpg"
+                    with zipfile.ZipFile(arq, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+                        zf.writestr(entrada_zip, b"<xml/>")
+
+                    with patch("extrator.forense.metadados.obter_caminho_exiftool", return_value=None):
+                        extras, extensao_falsa, _ = obter_metadados_avancados(
+                            str(arq),
+                            extrair_raw=False,
+                            mime_pre_calculado="application/zip",
+                            cabecalho_hex_pre_calculado="50 4B 03 04",
+                        )
+
+                    relatorio = "\n".join(extras)
+                    self.assertIn("POSSÍVEL ADULTERAÇÃO DE EXTENSÃO DETECTADA", relatorio)
+                    self.assertIn(
+                        f"O contêiner ZIP foi identificado compatível com o formato .{formato_esperado}.",
+                        relatorio,
+                    )
+                    self.assertEqual(extensao_falsa, formato_esperado)
+
+    def test_inspecao_profunda_conteiner_ole_identifica_xls_e_ppt_mascarados(self):
+        """Simula arquivos OLE Legado (.xls e .ppt) renomeados para .jpg e valida diagnóstico interno e resumo."""
+        casos = [
+            ("Workbook", "XLS"),
+            ("PowerPoint Document", "PPT"),
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            for stream_ole, formato_esperado in casos:
+                with self.subTest(formato=formato_esperado):
+                    arq = Path(tmp) / f"planilha_ou_slide_{formato_esperado.lower()}.jpg"
+                    arq.write_bytes(b"\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1" + b"\x00" * 64)
+
+                    fake_ole_ctx = MagicMock()
+                    fake_ole_ctx.__enter__.return_value.exists.side_effect = lambda nome, alvo=stream_ole: nome == alvo
+                    fake_ole_mod = MagicMock()
+                    fake_ole_mod.isOleFile.return_value = True
+                    fake_ole_mod.OleFileIO.return_value = fake_ole_ctx
+
+                    with (
+                        patch("extrator.forense.metadados.HAS_OLEFILE", True),
+                        patch("extrator.forense.metadados.olefile", fake_ole_mod, create=True),
+                        patch("extrator.forense.metadados.obter_caminho_exiftool", return_value=None),
+                    ):
+                        extras, extensao_falsa, _ = obter_metadados_avancados(
+                            str(arq),
+                            extrair_raw=False,
+                            mime_pre_calculado="application/msword",
+                            cabecalho_hex_pre_calculado="D0 CF 11 E0",
+                        )
+
+                    relatorio = "\n".join(extras)
+                    self.assertIn(
+                        f"O arquivo OLE Legado foi identificado compatível com o formato .{formato_esperado}.",
+                        relatorio,
+                    )
+                    self.assertEqual(extensao_falsa, formato_esperado)
+
+    def test_heuristica_lavagem_metadados_detecta_whatsapp_e_telegram_sem_falso_positivo(self):
+        """Valida detecção de padrões WhatsApp (whatsapp/aud-/ptt-) e Telegram, e ausência de alerta em nome comum."""
+        casos = [
+            ("IMG-20260101-WhatsApp.jpg", "image/jpeg", "WhatsApp", "whatsapp"),
+            ("AUD-20260101-WA0001.opus", "audio/ogg", "WhatsApp", "aud-"),
+            ("PTT-20260101-WA0002.ogg", "audio/ogg", "WhatsApp", "ptt-"),
+            ("photo_2026_telegram.jpg", "image/jpeg", "Telegram", "telegram"),
+            ("DSC_0042.jpg", "image/jpeg", None, None),
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            for nome_arq, mime_arq, plataforma_esp, padrao_esp in casos:
+                with self.subTest(arquivo=nome_arq):
+                    arq = Path(tmp) / nome_arq
+                    arq.write_bytes(b"dados_teste")
+
+                    with (
+                        patch("extrator.forense.metadados.obter_caminho_exiftool", return_value=None),
+                        patch("extrator.forense.metadados.HAS_PIL", False),
+                        patch("extrator.forense.metadados.HAS_TINYTAG", False),
+                        patch("extrator.forense.metadados.HAS_PYMEDIAINFO", False),
+                    ):
+                        extras, _, _ = obter_metadados_avancados(
+                            str(arq),
+                            extrair_raw=False,
+                            mime_pre_calculado=mime_arq,
+                        )
+
+                    relatorio = "\n".join(extras)
+                    if plataforma_esp:
+                        self.assertIn(
+                            f"Padrão de nomenclatura do {plataforma_esp} detectado no título: '{padrao_esp}'",
+                            relatorio,
+                        )
+                        self.assertIn("Metadata Stripping", relatorio)
+                    else:
+                        self.assertNotIn("Metadata Stripping", relatorio)
+
+
 if __name__ == "__main__":
     unittest.main()

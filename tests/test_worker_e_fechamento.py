@@ -1467,5 +1467,126 @@ class TestProtecaoLinksSimbolicos(unittest.TestCase):
         self.assertIs(mock_single.call_args.args[1], fake_janela)
 
 
+class TestIntegracaoWorkerEFinalizarProcessamento(unittest.TestCase):
+    """Valida a integração entre WorkerExtracao.run() e JanelaHashes.finalizar_processamento()."""
+
+    def test_worker_e_finalizar_agrupam_duplicados_validam_custodia_e_deduplicam_gps_por_hash(self):
+        """Executa WorkerExtracao.run() + finalizar_processamento() validando duplicados sem CRC32, custódia e GPS único por hash."""
+        import hashlib
+        from pathlib import Path
+        import tempfile
+
+        conteudo_dup = b"imagem_evidencia_identica_com_gps_123456"
+        conteudo_parcial = b"arquivo_com_sha_valido_mas_md5_divergente"
+        conteudo_nao_val = b"arquivo_fora_da_relacao_de_custodia"
+
+        md5_dup = hashlib.md5(conteudo_dup).hexdigest().upper()
+        sha_dup = hashlib.sha256(conteudo_dup).hexdigest().upper()
+        sha_parcial = hashlib.sha256(conteudo_parcial).hexdigest().upper()
+        md5_errado = "0" * 32
+
+        texto_custodia = (
+            f"Arquivo 1: MD5={md5_dup} SHA256={sha_dup}\n"
+            f"Arquivo 2: MD5={md5_errado} SHA256={sha_parcial}\n"
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            arq_dup_a = Path(tmp) / "dup_a.jpg"
+            arq_dup_b = Path(tmp) / "dup_b.jpg"
+            arq_parcial = Path(tmp) / "parcial.txt"
+            arq_nao_val = Path(tmp) / "nao_validado.txt"
+
+            arq_dup_a.write_bytes(conteudo_dup)
+            arq_dup_b.write_bytes(conteudo_dup)
+            arq_parcial.write_bytes(conteudo_parcial)
+            arq_nao_val.write_bytes(conteudo_nao_val)
+
+            motor_falso = MagicMock()
+            motor_falso.from_buffer.side_effect = (
+                lambda buf: "image/jpeg" if buf == conteudo_dup else "text/plain"
+            )
+
+            def fake_metadados(caminho, **_kwargs):
+                nome = os.path.basename(caminho)
+                flags = {"teve_fps_geral": False, "teve_fps_min_max": False}
+                if nome in ("dup_a.jpg", "dup_b.jpg"):
+                    return (["📍 GPS (Latitude, Longitude): -23.550520, -46.633308"], None, flags)
+                if nome == "parcial.txt":
+                    return (["📍 GPS (Latitude, Longitude): -22.906847, -43.172896"], None, flags)
+                return ([], None, flags)
+
+            worker = WorkerExtracao(
+                lista_arquivos=[str(arq_dup_a), str(arq_dup_b), str(arq_parcial), str(arq_nao_val)],
+                info_drive=None,
+                texto_custodia=texto_custodia,
+                veio_de_pdf=False,
+                algos_selecionados=["CRC32", "MD5", "SHA-256"],
+                extrair_meta=True,
+                extrair_raw=False,
+                extrair_nfe=False,
+            )
+
+            payloads = []
+            worker.sig_conclusao.connect(payloads.append)
+
+            with (
+                patch("extrator.ui.worker.obter_motor_magic", return_value=motor_falso),
+                patch("extrator.ui.worker.obter_metadados_avancados", side_effect=fake_metadados),
+            ):
+                worker.run()
+
+            self.assertEqual(len(payloads), 1)
+            payload = payloads[0]
+
+            # 1) Contadores da Cadeia de Custódia
+            self.assertEqual(payload["qtd_validados"], 2)
+            self.assertEqual(payload["qtd_alertas_parciais"], 1)
+            self.assertEqual(payload["qtd_nao_validados"], 1)
+
+            # 2) Deduplicação de GPS por hash forte: dup_a e dup_b contam apenas 1x + parcial.txt = 2 entradas
+            self.assertEqual(len(payload["coordenadas_gps_encontradas"]), 2)
+            coords = [(lat, lon) for _, lat, lon in payload["coordenadas_gps_encontradas"]]
+            self.assertEqual(coords, [("-23.550520", "-46.633308"), ("-22.906847", "-43.172896")])
+
+            # 3) Agrupamento de duplicados ignora CRC32 quando existem hashes fortes
+            grupos_dup = [
+                (chave, caminhos)
+                for chave, caminhos in payload["arquivos_por_hash"].items()
+                if len(caminhos) > 1
+            ]
+            self.assertEqual(len(grupos_dup), 1)
+            chave_dup, caminhos_dup = grupos_dup[0]
+            algos_chave = [algo for algo, _ in chave_dup]
+            self.assertNotIn("CRC32", algos_chave)
+            self.assertIn("MD5", algos_chave)
+            self.assertIn("SHA-256", algos_chave)
+            self.assertEqual([os.path.basename(c) for c in caminhos_dup], ["dup_a.jpg", "dup_b.jpg"])
+
+            # 4) Alimenta payload em finalizar_processamento() e valida o resumo consolidado na GUI
+            linhas_saida = []
+            fake_janela = MagicMock()
+            fake_janela.video_teve_fps_geral = False
+            fake_janela.video_teve_fps_min_max = False
+            fake_janela.tempo_inicio_total = 0.0
+            fake_janela.chk_metadados.isChecked.return_value = True
+            fake_janela.chk_metadados_raw.isChecked.return_value = False
+            fake_janela.texto_referencia.nome_arquivo_origem = "laudo_custodia.txt"
+            fake_janela.texto_referencia.hash_arquivo_origem = "AB" * 32
+            fake_janela.texto_saida.append.side_effect = linhas_saida.append
+            fake_janela.worker = None
+
+            JanelaHashes.finalizar_processamento(fake_janela, payload)
+
+            texto_final = "\n".join(linhas_saida)
+            self.assertIn("Idênticos em MD5 + SHA-256", texto_final)
+            self.assertIn("dup_a.jpg", texto_final)
+            self.assertIn("dup_b.jpg", texto_final)
+            self.assertIn("Arquivos validados com sucesso (Integridade mantida): 2", texto_final)
+            self.assertIn("Arquivos com alerta parcial (algum hash com divergência): 1", texto_final)
+            self.assertIn("Arquivos não validados (Hash divergente ou não encontrados): 1", texto_final)
+            fake_janela.mostrar_alerta_gps.assert_called_once()
+            fake_janela.destravar_interface.assert_called_once()
+
+
 if __name__ == "__main__":
     unittest.main()
