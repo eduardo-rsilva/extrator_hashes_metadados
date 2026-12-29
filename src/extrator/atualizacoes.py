@@ -187,10 +187,23 @@ def executar_atualizacao_automatica(
     # Inicializa as variáveis para o bloco de limpeza (evita alertas da IDE)
     caminho_zip = None
     pasta_extracao = None
+    extracao_iniciada = False
 
     def _notificar(mensagem: str, processar_eventos: bool = False):
         if on_progresso is not None:
             on_progresso(mensagem, processar_eventos)
+
+    def _limpar_artefatos(apagar_pasta: bool = False):
+        if caminho_zip and os.path.exists(caminho_zip):
+            try:
+                os.remove(caminho_zip)
+            except Exception:
+                pass
+        if apagar_pasta and pasta_extracao and os.path.exists(pasta_extracao):
+            try:
+                shutil.rmtree(pasta_extracao, ignore_errors=True)
+            except Exception:
+                pass
 
     try:
         # Descobre a pasta onde a versão atual está guardada
@@ -230,6 +243,7 @@ def executar_atualizacao_automatica(
                 # Tenta excluir a pasta da atualização anterior sem silenciar erros
                 shutil.rmtree(pasta_extracao)
             except Exception as e:
+                _limpar_artefatos(apagar_pasta=False)
                 return {
                     "status": "erro_preparar_dir",
                     "pasta_extracao": pasta_extracao,
@@ -237,6 +251,7 @@ def executar_atualizacao_automatica(
                 }
 
         # --- 2. EXTRAÇÃO DO ARQUIVO ZIP ---
+        extracao_iniciada = True
         try:
             with zipfile.ZipFile(caminho_zip, 'r') as zip_ref:
                 zip_ref.extractall(pasta_extracao)
@@ -245,6 +260,7 @@ def executar_atualizacao_automatica(
             os.remove(caminho_zip)
 
         except Exception as e:
+            _limpar_artefatos(apagar_pasta=True)
             return {
                 "status": "erro_extracao",
                 "pasta_extracao": pasta_extracao,
@@ -278,20 +294,7 @@ def executar_atualizacao_automatica(
         # ==========================================
         # TRATAMENTO DE FALHAS (FAZENDO A LIMPEZA)
         # ==========================================
-
-        # 1. Se o ZIP corrompido ficou no Temp (download pela metade), apaga ele:
-        if caminho_zip and os.path.exists(caminho_zip):
-            try:
-                os.remove(caminho_zip)
-            except:
-                pass
-
-        # 2. Se a pasta nova ficou pela metade (falha na extração), apaga ela:
-        if pasta_extracao and os.path.exists(pasta_extracao):
-            try:
-                shutil.rmtree(pasta_extracao, ignore_errors=True)
-            except:
-                pass
+        _limpar_artefatos(apagar_pasta=extracao_iniciada)
 
         return {
             "status": "erro_geral",
