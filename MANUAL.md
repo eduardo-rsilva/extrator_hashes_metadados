@@ -7,7 +7,7 @@ Este manual orienta o usuário sobre como utilizar as funcionalidades da ferrame
 > ### ⚙️ Compatibilidade e Requisitos de Sistema
 > * **Sistema Operacional:** Exclusivo para Windows 64-bits (x64).
 > * **Funcionalidades Básicas:** A extração padrão de hashes e metadados opera normalmente em versões mais antigas do Windows (como o Windows 7 e 8.1), desde que suportadas pelo ambiente gráfico.
-> * **⚠️ Limitação Crítica (Aquisição E01 e Write-Blocker):** As ferramentas avançadas de imagem forense e proteção de escrita exigem rigorosamente o **Windows 10 ou superior**. Elas dependem de recursos modernos e diretivas de execução exclusivas do *PowerShell 5.1*. O uso em versões anteriores (como o Windows 7) causará falha de execução (Código 4294770688).
+> * **⚠️ Limitação Crítica (Aquisição E01, Discos Físicos e Write-Blocker):** As ferramentas avançadas de imagem forense, listagem moderna de discos físicos via *PowerShell CIM (`Get-CimInstance`)* — totalmente compatível com **Windows 11 24H2+** mesmo após a remoção do `wmic` pela Microsoft — e proteção de escrita exigem rigorosamente o **Windows 10 ou superior**. Elas dependem de recursos modernos e diretivas de execução exclusivas do *PowerShell 5.1*. O uso em versões anteriores (como o Windows 7) causará falha de execução (Código 4294770688).
 
 ---
 
@@ -19,9 +19,11 @@ O **Extrator de Hashes e Metadados (ERS-IC/SP-NIC)** é uma ferramenta portátil
 ### Como Baixar o Arquivo e Descompactá-lo 
 1. [CLIQUE AQUI PARA BAIXAR A VERSÃO MAIS RECENTE (v.7.3.1)](https://github.com/eduardo-rsilva/extrator_hashes_metadados/releases/download/v.7.3.1/Extrator_ERS-IC-SP-NIC_v7.3.1.zip) 
 2. Localize o arquivo `.zip` baixado no seu computador (geralmente na pasta **Downloads**).
-2. Clique com o botão direito do mouse sobre o arquivo e selecione **"Extrair Tudo..."**.
-3. Escolha uma pasta de destino e conclua a extração.
+3. Clique com o botão direito do mouse sobre o arquivo e selecione **"Extrair Tudo..."**.
+4. Escolha uma pasta de destino e conclua a extração.
 > **IMPORTANTE:** descompacte o arquivo antes de executar o programa. Ele não funciona diretamente a partir do arquivo compactado.
+>
+> **DICA DE CAMINHO CURTO:** Embora o extrator leia normalmente evidências armazenadas em diretórios muito longos (`> 260` caracteres), recomenda-se descompactar o **próprio programa** em uma pasta curta (por exemplo, `C:\Extrator\`) para garantir máxima compatibilidade das bibliotecas nativas C/C++ em discos sem nomes curtos 8.3.
 > 
 
 > **OBSERVAÇÃO:** na página de [RELEASES DO PROJETO](https://github.com/eduardo-rsilva/extrator_hashes_metadados/releases) é possível consultar versões anteriores do programa.
