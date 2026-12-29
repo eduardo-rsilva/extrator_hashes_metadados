@@ -445,6 +445,50 @@ class TestPosAquisicaoE01(unittest.TestCase):
             self.assertIn("BB" * 32, arq_audit.read_text(encoding="utf-8"))
             self.assertFalse(fake._e01_em_andamento)
 
+    def test_aquisicao_e01_mantem_lock_ativo_durante_ewfacquire_e_libera_no_finally(self):
+        """Confirma que o lock do dispositivo permanece ativo durante executar_aquisicao_e01_ewf e é liberado mesmo em erro."""
+        eventos = []
+
+        def fake_acquire(_dev):
+            token = [f"lock_{len(eventos)}"]
+            eventos.append(("acquire", token[0]))
+            return token, "locked"
+
+        def fake_release(tok):
+            eventos.append(("release", tok[0]))
+
+        def fake_exec_erro(*_args, **_kwargs):
+            eventos.append(("ewfacquire", None))
+            raise RuntimeError("falha simulada no ewfacquire")
+
+        fake = MagicMock()
+        fake.texto_referencia.toPlainText.return_value = ""
+        fake._verificar_pre_extracao_custodia.return_value = ""
+        chk_sha256 = MagicMock()
+        chk_sha256.isChecked.return_value = True
+        fake.chk_hashes = {"SHA-256": chk_sha256}
+
+        with (
+            patch("extrator.ui.janela_principal.try_acquire_raw_device_lock", side_effect=fake_acquire),
+            patch("extrator.ui.janela_principal.release_raw_device_lock", side_effect=fake_release),
+            patch("extrator.ui.janela_principal.executar_aquisicao_e01_ewf", side_effect=fake_exec_erro),
+            patch("extrator.ui.janela_principal.QApplication.processEvents"),
+        ):
+            JanelaHashes._iniciar_raw_hash_elevado(
+                fake,
+                r"\\.\PhysicalDrive9",
+                caminho_imagem=r"C:\Temp\imagem.E01",
+                metadados_e01={},
+            )
+
+        # Pré-checagem (acquire/release), depois lock real adquirido ANTES do ewfacquire e liberado DEPOIS no finally
+        self.assertEqual(
+            [e[0] for e in eventos],
+            ["acquire", "release", "acquire", "ewfacquire", "release"],
+        )
+        self.assertEqual(eventos[2][1], eventos[4][1])
+        self.assertFalse(fake._e01_em_andamento)
+
 
 class TestCancelamentoUacERestauracaoHashes(unittest.TestCase):
     """Valida limpeza de UI/pasta temporária no cancelamento UAC (rc <= 32) e restauração de hashes em retornos antecipados."""

@@ -159,6 +159,25 @@ class TestAquisicaoUtilitarios(unittest.TestCase):
             self.assertEqual(obter_tamanho_dispositivo_seguro(r"\\.\PhysicalDrive9"), 0)
             mock_close.assert_not_called()
 
+    def test_try_acquire_raw_device_lock_fecha_arquivo_quando_locking_falha(self):
+        """Simula contenção em msvcrt.locking (OSError) e garante fechamento imediato do arquivo .lock aberto."""
+        from unittest.mock import MagicMock
+        from extrator.aquisicao.win32_raw import try_acquire_raw_device_lock
+
+        fake_file = MagicMock()
+        fake_file.fileno.return_value = 99
+
+        with (
+            patch("extrator.aquisicao.win32_raw._raw_lock_key_from_device", return_value=["PD_9"]),
+            patch("builtins.open", return_value=fake_file),
+            patch("extrator.aquisicao.win32_raw.msvcrt.locking", side_effect=OSError("lock ocupado")),
+        ):
+            acquired, lock_path = try_acquire_raw_device_lock(r"\\.\PhysicalDrive9")
+
+        self.assertIsNone(acquired)
+        self.assertIn("PD_9", lock_path)
+        fake_file.close.assert_called_once()
+
 
 class TestArquiteturaEDag(unittest.TestCase):
     """Valida regras de arquitetura em camadas (DAG) e ausência de acoplamento indevido com a GUI."""

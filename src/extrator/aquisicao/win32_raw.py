@@ -256,12 +256,18 @@ def try_acquire_raw_device_lock(device_path: str):
 
     for key in keys:
         lock_path = os.path.join(tempfile.gettempdir(), f"ERS_IC_NIC_RAW_LOCK_{key}.lock")
+        f = None
         try:
             f = open(lock_path, "a+b")
             f.seek(0)
             msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)  # Falha imediato se ocupado
             acquired_files.append(f)
         except OSError:
+            if f is not None:
+                try:
+                    f.close()
+                except Exception:
+                    pass
             # Se falhou ao travar este disco, SOLTA todos os outros que já tinha conseguido antes de negar
             release_raw_device_lock(acquired_files)
             return None, lock_path

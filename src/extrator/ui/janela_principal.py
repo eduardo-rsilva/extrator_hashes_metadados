@@ -2300,6 +2300,17 @@ class JanelaHashes(UiClassicaMixin, UiModernaMixin, QWidget):
                     "⚠️ AVISO: Validação de Custódia ignorada (Formato E01 não suporta validação simultânea).")
             # -----------------------------------------------
 
+            # Adquire e mantém o lock do dispositivo durante toda a aquisição/verificação E01
+            lf_e01, _ = try_acquire_raw_device_lock(device_path)
+            if lf_e01 is None:
+                self._restaurar_hashes_anteriores()
+                QMessageBox.warning(
+                    self,
+                    "RAW em andamento",
+                    f"Já existe uma aquisição RAW em andamento para: {device_path}",
+                )
+                return
+
             self.travar_interface()
 
             if hasattr(self, 'container_progresso'):
@@ -2544,6 +2555,7 @@ class JanelaHashes(UiClassicaMixin, UiModernaMixin, QWidget):
                 return
             finally:
                 self._e01_em_andamento = False
+                release_raw_device_lock(lf_e01)
 
             # SE DEU TUDO CERTO, RODA A FINALIZAÇÃO NORMAL DE SUCESSO AQUI:
             self._desativar_modo_admin_visual()
