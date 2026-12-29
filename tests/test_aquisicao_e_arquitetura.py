@@ -182,5 +182,53 @@ class TestArquiteturaEDag(unittest.TestCase):
         self.assertTrue(bool(res.stdout.strip()))
 
 
+class TestWriteBlockerRegistro(unittest.TestCase):
+    """Valida leitura e alteração do WriteProtect USB no Registro do Windows via mocks isolados."""
+
+    def test_verificar_status_wb_ativo_inativo_e_chave_ausente(self):
+        """Confirma retorno True para WriteProtect=1, False para WriteProtect=0 e False quando a chave não existe."""
+        from extrator.aquisicao.write_blocker import verificar_status_wb
+
+        fake_handle = object()
+        with (
+            patch("extrator.aquisicao.write_blocker.winreg.OpenKey", return_value=fake_handle),
+            patch("extrator.aquisicao.write_blocker.winreg.QueryValueEx", return_value=(1, 4)),
+            patch("extrator.aquisicao.write_blocker.winreg.CloseKey") as mock_close,
+        ):
+            self.assertTrue(verificar_status_wb())
+            mock_close.assert_called_once_with(fake_handle)
+
+        with (
+            patch("extrator.aquisicao.write_blocker.winreg.OpenKey", return_value=fake_handle),
+            patch("extrator.aquisicao.write_blocker.winreg.QueryValueEx", return_value=(0, 4)),
+            patch("extrator.aquisicao.write_blocker.winreg.CloseKey"),
+        ):
+            self.assertFalse(verificar_status_wb())
+
+        with patch(
+            "extrator.aquisicao.write_blocker.winreg.OpenKey",
+            side_effect=FileNotFoundError("chave inexistente"),
+        ):
+            self.assertFalse(verificar_status_wb())
+
+    def test_definir_write_blocker_registro_monta_comando_elevado(self):
+        """Valida que definir_write_blocker_registro invoca reg.exe elevado (RunAs) com o DWORD esperado (0 ou 1)."""
+        from extrator.aquisicao.write_blocker import definir_write_blocker_registro
+
+        for valor in (1, 0):
+            with self.subTest(valor=valor):
+                with patch("extrator.aquisicao.write_blocker.subprocess.run") as mock_run:
+                    definir_write_blocker_registro(valor)
+
+                mock_run.assert_called_once()
+                cmd = mock_run.call_args.args[0]
+                self.assertEqual(cmd[0], "powershell")
+                comando_ps = cmd[-1]
+                self.assertIn("reg.exe", comando_ps)
+                self.assertIn("StorageDevicePolicies", comando_ps)
+                self.assertIn(f"/v WriteProtect /t REG_DWORD /d {valor} /f", comando_ps)
+                self.assertIn("-Verb RunAs", comando_ps)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -90,7 +90,7 @@ def extrair_dados_nfe(caminho_arquivo, mime_real=None):
                     with open(caminho_seguro, 'r', encoding=cod) as f:
                         texto_bruto = f.read()
                     break
-                except UnicodeDecodeError:
+                except UnicodeError:
                     continue
             if not texto_bruto:
                 with open(caminho_seguro, 'r', encoding='utf-8', errors='replace') as f:

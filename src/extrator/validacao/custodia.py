@@ -133,8 +133,8 @@ def extrair_texto_arquivo_referencia(caminho: str) -> str:
                     texto_extraido = f.read()
                 texto_lido = True
                 break  # Se leu sem erro, quebra o loop
-            except UnicodeDecodeError:
-                continue  # Se deu erro de conversão, vai para a próxima codificação
+            except UnicodeError:
+                continue  # Captura também UnicodeError("UTF-16 stream does not start with BOM")
 
         # Se todas as tentativas falharem, faz a leitura forçada substituindo os erros
         if not texto_lido:

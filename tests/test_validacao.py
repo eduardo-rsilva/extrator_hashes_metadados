@@ -122,6 +122,111 @@ class TestValidadorCustodia(unittest.TestCase):
         self.assertIn("pypdf", aviso)
 
 
+class TestExtracaoReferenciaCustodia(unittest.TestCase):
+    """Valida a extração de texto de laudos de referência em DOCX, XLSX, PDF escaneado, legados e TXT multi-encoding."""
+
+    def test_extrair_texto_docx_valido_e_corrompido(self):
+        """Confirma leitura de parágrafos/runs em DOCX válido e retorno de aviso claro em DOCX corrompido."""
+        sha256 = hashlib.sha256(b"laudo docx").hexdigest().upper()
+        with tempfile.TemporaryDirectory() as tmp:
+            pasta = Path(tmp)
+
+            docx_ok = pasta / "laudo.docx"
+            doc_xml = (
+                '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+                '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+                "<w:body>"
+                "<w:p><w:r><w:t>Arquivo: prova.bin</w:t></w:r></w:p>"
+                f"<w:p><w:r><w:t>SHA-256: {sha256[:32]}</w:t></w:r><w:r><w:t>{sha256[32:]}</w:t></w:r></w:p>"
+                "</w:body>"
+                "</w:document>"
+            )
+            with zipfile.ZipFile(docx_ok, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+                zf.writestr("word/document.xml", doc_xml.encode("utf-8"))
+
+            texto = extrair_texto_arquivo_referencia(str(docx_ok))
+            self.assertIn("Arquivo: prova.bin", texto)
+            self.assertIn(f"SHA-256: {sha256}", texto)
+
+            docx_ruim = pasta / "quebrado.docx"
+            docx_ruim.write_bytes(b"NAO_EH_ZIP_DOCX")
+            aviso = extrair_texto_arquivo_referencia(str(docx_ruim))
+            self.assertIn("DOCX está corrompido", aviso)
+
+    def test_extrair_texto_xlsx_valido_e_corrompido(self):
+        """Confirma leitura de sharedStrings em XLSX válido e retorno de aviso claro em XLSX corrompido."""
+        md5 = hashlib.md5(b"planilha xlsx").hexdigest().upper()
+        with tempfile.TemporaryDirectory() as tmp:
+            pasta = Path(tmp)
+
+            xlsx_ok = pasta / "custodia.xlsx"
+            shared_xml = (
+                '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+                '<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+                "<si><t>Evidência 01</t></si>"
+                f"<si><r><t>{md5[:16]}</t></r><r><t>{md5[16:]}</t></r></si>"
+                "</sst>"
+            )
+            with zipfile.ZipFile(xlsx_ok, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+                zf.writestr("xl/sharedStrings.xml", shared_xml.encode("utf-8"))
+
+            texto = extrair_texto_arquivo_referencia(str(xlsx_ok))
+            self.assertIn("Evidência 01", texto)
+            self.assertIn(md5, texto)
+
+            xlsx_ruim = pasta / "quebrado.xlsx"
+            xlsx_ruim.write_bytes(b"NAO_EH_ZIP_XLSX")
+            aviso = extrair_texto_arquivo_referencia(str(xlsx_ruim))
+            self.assertIn("XLSX está corrompido", aviso)
+
+    def test_extrair_texto_formatos_legados_doc_e_xls_retornam_aviso(self):
+        """Garante que arquivos legados .doc e .xls retornam aviso explícito de formato não suportado."""
+        for ext in ("doc", "xls"):
+            with self.subTest(extensao=ext):
+                aviso = extrair_texto_arquivo_referencia(f"relatorio_antigo.{ext}")
+                self.assertIn("FORMATO LEGADO NÃO SUPORTADO", aviso)
+                self.assertIn(f".{ext}", aviso)
+
+    def test_extrair_texto_txt_utf16_cp1252_e_fallback_bytes(self):
+        """Valida leitura de TXT em UTF-16 e CP1252 preservando acentos e hashes sem falhar com UnicodeDecodeError."""
+        sha256 = hashlib.sha256(b"encoding").hexdigest().upper()
+        conteudo = f"Laudo Pericial — Seção de Informática\nSHA-256: {sha256}\n"
+
+        with tempfile.TemporaryDirectory() as tmp:
+            pasta = Path(tmp)
+
+            arq_utf16 = pasta / "laudo_utf16.txt"
+            arq_utf16.write_bytes(conteudo.encode("utf-16"))
+            lido_utf16 = extrair_texto_arquivo_referencia(str(arq_utf16))
+            self.assertIn("Seção de Informática", lido_utf16)
+            self.assertIn(sha256, lido_utf16)
+
+            arq_cp1252 = pasta / "laudo_cp1252.txt"
+            arq_cp1252.write_bytes(conteudo.encode("cp1252"))
+            lido_cp1252 = extrair_texto_arquivo_referencia(str(arq_cp1252))
+            self.assertIn("Seção de Informática", lido_cp1252)
+            self.assertIn(sha256, lido_cp1252)
+
+    def test_extrair_texto_pdf_escaneado_sem_texto_retorna_aviso_forense(self):
+        """Simula PDF composto apenas por imagens (extract_text vazio) e valida o aviso forense exibido."""
+        class _FakePage:
+            def extract_text(self):
+                return "   \n  "
+
+        class _FakeReader:
+            def __init__(self, _path):
+                self.pages = [_FakePage()]
+
+        with (
+            patch("extrator.validacao.custodia.HAS_PYPDF", True),
+            patch("extrator.validacao.custodia.PdfReader", _FakeReader),
+        ):
+            aviso = extrair_texto_arquivo_referencia("digitalizado.pdf")
+
+        self.assertIn("AVISO FORENSE", aviso)
+        self.assertIn("escaneado", aviso)
+
+
 class TestValidacaoNfe(unittest.TestCase):
     """Valida CNPJ, dígito verificador Módulo 11 de chaves SEFAZ e extração de NF-e em TXT, XLSX e DOCX."""
 
@@ -189,7 +294,15 @@ class TestValidacaoNfe(unittest.TestCase):
             self.assertTrue(res_txt[0]["valida"])
             self.assertEqual(res_txt[0]["chave"], chave_ok)
 
-            # 3) TXT vazio (exercita o fallback de leitura com errors='replace')
+            # 3) TXT em CP1252 (ANSI Windows com acentos, sem BOM UTF-16)
+            arq_cp1252 = pasta / "Relatório_DANFE_CP1252.txt"
+            arq_cp1252.write_bytes(f"Relação de Notas — São Paulo: {chave_ok}\r\n".encode("cp1252"))
+            res_cp1252 = extrair_dados_nfe(str(arq_cp1252))
+            self.assertIsNotNone(res_cp1252)
+            self.assertTrue(res_cp1252[0]["valida"])
+            self.assertEqual(res_cp1252[0]["chave"], chave_ok)
+
+            # 4) TXT vazio (exercita o fallback de leitura com errors='replace')
             arq_vazio = pasta / "Vazio_Acentuação.txt"
             arq_vazio.write_bytes(b"")
             self.assertIsNone(extrair_dados_nfe(str(arq_vazio)))
