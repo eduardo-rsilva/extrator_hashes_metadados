@@ -217,12 +217,13 @@ def executar_atualizacao_automatica(
         # Formata o nome da nova pasta baseada na versão do GitHub
         nova_versao_numeros, nome_nova_pasta = formatar_nome_pasta_atualizacao(nova_versao)
 
-        pasta_extracao = os.path.join(diretorio_pai, nome_nova_pasta)
+        pasta_extracao_exibicao = os.path.join(diretorio_pai, nome_nova_pasta)
 
         pasta_temp = tempfile.gettempdir()
         caminho_zip = os.path.join(pasta_temp, f"extrator_update_{nova_versao_numeros}.zip")
 
-        pasta_extracao = obter_caminho_io_windows(pasta_extracao)
+        # Força prefixo estendido em pasta_extracao para ZipFile.extractall suportar arquivos internos > MAX_PATH
+        pasta_extracao = obter_caminho_io_windows(pasta_extracao_exibicao, forcar_estendido=True)
         caminho_zip = obter_caminho_io_windows(caminho_zip)
 
         # 1. Baixar
@@ -239,7 +240,7 @@ def executar_atualizacao_automatica(
                 out_file.write(bloco)
 
         # 2. Descompactar
-        _notificar(f"📦 2/3 - Extraindo arquivos para a nova pasta:\n   ↳ {pasta_extracao}", processar_eventos=True)
+        _notificar(f"📦 2/3 - Extraindo arquivos para a nova pasta:\n   ↳ {pasta_extracao_exibicao}", processar_eventos=True)
 
         # --- 1. PREPARAÇÃO DO DIRETÓRIO (DELEÇÃO SE EXISTIR) ---
         if os.path.exists(pasta_extracao):
@@ -250,7 +251,7 @@ def executar_atualizacao_automatica(
                 _limpar_artefatos(apagar_pasta=False)
                 return {
                     "status": "erro_preparar_dir",
-                    "pasta_extracao": pasta_extracao,
+                    "pasta_extracao": pasta_extracao_exibicao,
                     "erro": str(e),
                 }
 
@@ -267,13 +268,13 @@ def executar_atualizacao_automatica(
             _limpar_artefatos(apagar_pasta=True)
             return {
                 "status": "erro_extracao",
-                "pasta_extracao": pasta_extracao,
+                "pasta_extracao": pasta_extracao_exibicao,
                 "erro": str(e),
             }
 
         # --- MIGRAÇÃO DO ARQUIVO DE CONFIGURAÇÕES ---
         try:
-            caminho_config_atual = os.path.join(pasta_atual_programa, "config.dat")
+            caminho_config_atual = obter_caminho_io_windows(os.path.join(pasta_atual_programa, "config.dat"))
             caminho_config_novo = os.path.join(pasta_extracao, "config.dat")
 
             if os.path.exists(caminho_config_atual):
@@ -290,7 +291,7 @@ def executar_atualizacao_automatica(
 
         return {
             "status": "sucesso",
-            "pasta_extracao": pasta_extracao,
+            "pasta_extracao": pasta_extracao_exibicao,
             "erro": None,
         }
 

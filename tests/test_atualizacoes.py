@@ -70,7 +70,7 @@ class TestAtualizacoesSideBySide(unittest.TestCase):
                 patch("extrator.atualizacoes.is_running_compiled", return_value=False),
                 patch("extrator.atualizacoes.BASE_DIR", pasta_atual),
                 patch("extrator.atualizacoes.tempfile.gettempdir", return_value=str(pasta_temp)),
-                patch("extrator.atualizacoes.obter_caminho_io_windows", side_effect=lambda p: p),
+                patch("extrator.atualizacoes.obter_caminho_io_windows", side_effect=lambda p, **_kw: p),
                 patch("extrator.atualizacoes.urllib.request.urlopen", return_value=_FakeHttpResponse(zip_bytes)),
             ):
                 res = executar_atualizacao_automatica("https://exemplo/release.zip", "v7.4.0")
@@ -102,7 +102,7 @@ class TestAtualizacoesSideBySide(unittest.TestCase):
                 patch("extrator.atualizacoes.is_running_compiled", return_value=False),
                 patch("extrator.atualizacoes.BASE_DIR", pasta_atual),
                 patch("extrator.atualizacoes.tempfile.gettempdir", return_value=str(pasta_temp)),
-                patch("extrator.atualizacoes.obter_caminho_io_windows", side_effect=lambda p: p),
+                patch("extrator.atualizacoes.obter_caminho_io_windows", side_effect=lambda p, **_kw: p),
                 patch("extrator.atualizacoes.urllib.request.urlopen", return_value=_FakeHttpResponse(zip_bytes)),
                 patch.object(zipfile.ZipFile, "extractall", new=fake_extractall),
             ):
@@ -132,7 +132,7 @@ class TestAtualizacoesSideBySide(unittest.TestCase):
                 patch("extrator.atualizacoes.is_running_compiled", return_value=False),
                 patch("extrator.atualizacoes.BASE_DIR", pasta_atual),
                 patch("extrator.atualizacoes.tempfile.gettempdir", return_value=str(pasta_temp)),
-                patch("extrator.atualizacoes.obter_caminho_io_windows", side_effect=lambda p: p),
+                patch("extrator.atualizacoes.obter_caminho_io_windows", side_effect=lambda p, **_kw: p),
                 patch("extrator.atualizacoes.urllib.request.urlopen", return_value=_FakeHttpResponse(zip_bytes)),
                 patch("extrator.atualizacoes.shutil.rmtree", side_effect=PermissionError("pasta aberta no Explorer")),
             ):
@@ -161,7 +161,7 @@ class TestAtualizacoesSideBySide(unittest.TestCase):
                 patch("extrator.atualizacoes.is_running_compiled", return_value=False),
                 patch("extrator.atualizacoes.BASE_DIR", pasta_atual),
                 patch("extrator.atualizacoes.tempfile.gettempdir", return_value=str(pasta_temp)),
-                patch("extrator.atualizacoes.obter_caminho_io_windows", side_effect=lambda p: p),
+                patch("extrator.atualizacoes.obter_caminho_io_windows", side_effect=lambda p, **_kw: p),
                 patch("extrator.atualizacoes.urllib.request.urlopen", return_value=fake_resp) as mock_urlopen,
             ):
                 res = executar_atualizacao_automatica("https://exemplo/release.zip", "v7.4.0")
@@ -196,7 +196,7 @@ class TestAtualizacoesSideBySide(unittest.TestCase):
                 patch("extrator.atualizacoes.is_running_compiled", return_value=False),
                 patch("extrator.atualizacoes.BASE_DIR", pasta_atual),
                 patch("extrator.atualizacoes.tempfile.gettempdir", return_value=str(pasta_temp)),
-                patch("extrator.atualizacoes.obter_caminho_io_windows", side_effect=lambda p: p),
+                patch("extrator.atualizacoes.obter_caminho_io_windows", side_effect=lambda p, **_kw: p),
                 patch("extrator.atualizacoes.urllib.request.urlopen", return_value=_TimeoutStreamResponse()),
             ):
                 res_timeout = executar_atualizacao_automatica("https://exemplo/release.zip", "v7.4.1")

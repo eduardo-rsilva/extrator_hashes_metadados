@@ -68,8 +68,8 @@ class TextEditCustodia(QTextEdit):
             if len(urls) == 1:
                 caminho = urls[0].toLocalFile()
 
-                # Regra 2: Deve ser um arquivo (bloqueia diretórios e unidades lógicas)
-                if os.path.isfile(caminho):
+                # Regra 2: Deve ser um arquivo (bloqueia diretórios e unidades lógicas), suportando caminhos > MAX_PATH
+                if os.path.isfile(obter_caminho_io_windows(caminho)):
                     return True
         return False
 

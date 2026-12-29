@@ -73,12 +73,14 @@ def _remover_prefixo_estendido_win(caminho: str) -> str:
     return caminho
 
 
-def obter_caminho_io_windows(caminho: str) -> str:
+def obter_caminho_io_windows(caminho: str, *, forcar_estendido: bool = False) -> str:
     """Prepara caminho absoluto para APIs Python/Win32 (open, os.lstat, os.walk, zipfile, FindFirstStreamW).
 
     No Windows, aplica automaticamente o prefixo estendido ``\\\\?\\`` (ou ``\\\\?\\UNC\\``)
-    quando o caminho se aproxima ou excede ``MAX_PATH`` (>= 240 chars), garantindo leitura e escrita
-    mesmo em volumes sem nomes curtos 8.3 e com ``LongPathsEnabled=0``.
+    quando ``forcar_estendido=True`` (ideal para raízes de ``os.walk`` e ``ZipFile.extractall``
+    cujos descendentes podem ultrapassar ``MAX_PATH``) ou quando o caminho se aproxima/excede
+    ``MAX_PATH`` (>= 240 chars), garantindo leitura e escrita mesmo em volumes sem nomes curtos
+    8.3 e com ``LongPathsEnabled=0``.
     """
     if os.name != 'nt' or not caminho:
         return caminho
@@ -87,7 +89,7 @@ def obter_caminho_io_windows(caminho: str) -> str:
         return caminho
 
     caminho_norm = os.path.abspath(os.path.normpath(caminho))
-    if len(caminho_norm) < 240:
+    if not forcar_estendido and len(caminho_norm) < 240:
         return caminho_norm
 
     return _aplicar_prefixo_estendido_win(caminho_norm)

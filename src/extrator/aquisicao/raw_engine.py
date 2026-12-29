@@ -9,7 +9,12 @@ import sys
 import time
 import zlib
 
-from ..caminhos import is_running_compiled, obter_caminho_exe, obter_entrypoint_script
+from ..caminhos import (
+    is_running_compiled,
+    obter_caminho_exe,
+    obter_caminho_io_windows,
+    obter_entrypoint_script,
+)
 from ..constantes import INTERVALO_ATUALIZACAO_BARRA_PREVISAO_PROGRESSO_TOTAL
 from ..forense.hashing import finalize_hashes, init_hash_objects, parse_algos_csv
 from .win32_raw import (
@@ -29,19 +34,20 @@ from .win32_raw import (
 
 def _escrever_json_atomico(caminho: str, payload: dict, *, indent: int | None = None) -> None:
     """Grava JSON em arquivo temporário no mesmo diretório e substitui atomicamente via os.replace."""
+    caminho_io = obter_caminho_io_windows(caminho)
     pasta = os.path.dirname(os.path.abspath(caminho))
     if pasta:
-        os.makedirs(pasta, exist_ok=True)
-    caminho_tmp = f"{caminho}.tmp.{os.getpid()}"
+        os.makedirs(obter_caminho_io_windows(pasta), exist_ok=True)
+    caminho_tmp_io = obter_caminho_io_windows(f"{caminho}.tmp.{os.getpid()}")
     try:
-        with open(caminho_tmp, "w", encoding="utf-8") as f:
+        with open(caminho_tmp_io, "w", encoding="utf-8") as f:
             json.dump(payload, f, ensure_ascii=False, indent=indent)
             f.flush()
-        os.replace(caminho_tmp, caminho)
+        os.replace(caminho_tmp_io, caminho_io)
     except Exception:
         try:
-            if os.path.exists(caminho_tmp):
-                os.remove(caminho_tmp)
+            if os.path.exists(caminho_tmp_io):
+                os.remove(caminho_tmp_io)
         except OSError:
             pass
         raise
@@ -71,8 +77,11 @@ def raw_hash_device(
     try:
         # Prepara o arquivo de imagem de destino já protegido pelo finally de CloseHandle(h)
         if image_out_path:
-            os.makedirs(os.path.dirname(os.path.abspath(image_out_path)), exist_ok=True)
-            f_img = open(image_out_path, "wb")
+            pasta_img = os.path.dirname(os.path.abspath(image_out_path))
+            os.makedirs(obter_caminho_io_windows(pasta_img), exist_ok=True)
+            f_img = open(obter_caminho_io_windows(image_out_path), "wb")
+
+        cancel_flag_io = obter_caminho_io_windows(cancel_flag_path) if cancel_flag_path else None
 
         total = device_get_length_bytes(h)
         hash_objs = init_hash_objects(algos)
@@ -90,9 +99,9 @@ def raw_hash_device(
             # --- VERIFICAÇÃO DE CANCELAMENTO OTIMIZADA ---
             # Checa o disco no máximo 2 vezes por segundo (a cada 0.5s),
             # em vez de checar a cada chunk de 1MB lido
-            if cancel_flag_path and (now - last_cancel_check) >= 0.5:
+            if cancel_flag_io and (now - last_cancel_check) >= 0.5:
                 last_cancel_check = now
-                if os.path.exists(cancel_flag_path):
+                if os.path.exists(cancel_flag_io):
                     return {
                         "bytes_total": total,
                         "bytes_read": bytes_read_total,
@@ -154,9 +163,9 @@ def raw_hash_device(
 
                 while offset_no_chunk < to_read:
                     now_setor = time.time()
-                    if cancel_flag_path and (now_setor - last_cancel_check) >= 0.5:
+                    if cancel_flag_io and (now_setor - last_cancel_check) >= 0.5:
                         last_cancel_check = now_setor
-                        if os.path.exists(cancel_flag_path):
+                        if os.path.exists(cancel_flag_io):
                             return {
                                 "bytes_total": total,
                                 "bytes_read": bytes_read_total + offset_no_chunk,

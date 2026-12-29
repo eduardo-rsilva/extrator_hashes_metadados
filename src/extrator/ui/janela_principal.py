@@ -2138,7 +2138,7 @@ class JanelaHashes(UiClassicaMixin, UiModernaMixin, QWidget):
                     # -------------------------------------------------------------------------
 
                     pasta_evidencia = os.path.join(diretorio_escolhido, f"{nome_da_imagem}_evidencia")
-                    os.makedirs(pasta_evidencia, exist_ok=True)
+                    os.makedirs(obter_caminho_io_windows(pasta_evidencia), exist_ok=True)
 
                     caminho_imagem = os.path.join(pasta_evidencia, f"{nome_da_imagem}{formato_escolhido['ext']}")
                     self._caminho_audit_log = os.path.join(pasta_evidencia, f"{nome_da_imagem}_auditoria.txt")
@@ -3612,8 +3612,8 @@ class JanelaHashes(UiClassicaMixin, UiModernaMixin, QWidget):
                     # ----------------------------------------------------
 
             # Comportamento padrão: Se for arquivo, pasta comum ou múltiplos itens
-            # Verifica se pelo menos um dos itens arrastados é um diretório
-            tem_diretorio = any(os.path.isdir(c) for c in caminhos)
+            # Verifica se pelo menos um dos itens arrastados é um diretório (suportando MAX_PATH)
+            tem_diretorio = any(os.path.isdir(obter_caminho_io_windows(c)) for c in caminhos)
 
             if tem_diretorio:
                 incluir_sub = self.perguntar_incluir_subdiretorios()
@@ -3806,6 +3806,12 @@ class JanelaHashes(UiClassicaMixin, UiModernaMixin, QWidget):
                 pass
         # -----------------------------------------------------
 
+        erros_varredura = []
+
+        def _registrar_erro_walk(exc: OSError):
+            alvo_erro = getattr(exc, "filename", None) or "(caminho desconhecido)"
+            erros_varredura.append(f"{obter_caminho_longo(str(alvo_erro))} — {exc.strerror or exc}")
+
         for caminho in caminhos_iniciais:
             # Normaliza o caminho vindo da interface
             caminho = os.path.normpath(caminho)
@@ -3813,20 +3819,28 @@ class JanelaHashes(UiClassicaMixin, UiModernaMixin, QWidget):
             try:
                 # 2. Lê a "casca" do item SEM engatilhar o download em nuvem
                 st_caminho = os.lstat(obter_caminho_io_windows(caminho))
-            except OSError:
-                continue  # Pula silenciosamente se não tiver permissão para ler
+            except OSError as exc:
+                erros_varredura.append(f"{caminho} — {exc.strerror or exc}")
+                continue
 
             # 3. Usa o stat seguro para decidir se é arquivo ou pasta
             if stat.S_ISREG(st_caminho.st_mode):
                 arquivos_encontrados.append(caminho)
             elif stat.S_ISDIR(st_caminho.st_mode):
                 if incluir_sub:
-                    for raiz, _, arquivos in os.walk(obter_caminho_io_windows(caminho)):
+                    # Força prefixo estendido \\?\ desde a raiz para descer subárvores > 260 chars
+                    raiz_walk = obter_caminho_io_windows(caminho, forcar_estendido=True)
+                    for raiz, _, arquivos in os.walk(raiz_walk, onerror=_registrar_erro_walk):
                         for arquivo in arquivos:
                             caminho_completo = obter_caminho_longo(os.path.join(raiz, arquivo))
                             arquivos_encontrados.append(caminho_completo)
                 else:
-                    for item in os.listdir(obter_caminho_io_windows(caminho)):
+                    try:
+                        itens_dir = os.listdir(obter_caminho_io_windows(caminho))
+                    except OSError as exc:
+                        erros_varredura.append(f"{caminho} — {exc.strerror or exc}")
+                        continue
+                    for item in itens_dir:
                         caminho_completo = os.path.normpath(os.path.join(caminho, item))
                         try:
                             # 4. Proteção contra download de arquivo em nuvem ao olhar o que tem dentro da pasta raiz
@@ -3835,6 +3849,8 @@ class JanelaHashes(UiClassicaMixin, UiModernaMixin, QWidget):
                                 arquivos_encontrados.append(caminho_completo)
                         except OSError:
                             continue
+
+        self._erros_varredura_recentes = erros_varredura
 
         # --- Captura o texto colado da Cadeia de Custódia ---
         texto_custodia = ""
@@ -3895,6 +3911,9 @@ class JanelaHashes(UiClassicaMixin, UiModernaMixin, QWidget):
         else:
             self.texto_saida.clear()
 
+        erros_varredura = list(getattr(self, '_erros_varredura_recentes', []) or [])
+        self._erros_varredura_recentes = []
+
         # =========================================================================
         # CHECAGEM DE ARQUIVOS ZERO (E CAMINHO DA PASTA)
         # =========================================================================
@@ -3905,6 +3924,11 @@ class JanelaHashes(UiClassicaMixin, UiModernaMixin, QWidget):
             if caminhos_iniciais:
                 for caminho in caminhos_iniciais:
                     self.texto_saida.append(f"   ↳ {caminho}")
+
+            if erros_varredura:
+                self.texto_saida.append("⚠️ AVISO: Diretórios/itens inacessíveis durante a varredura:")
+                for erro_dir in erros_varredura:
+                    self.texto_saida.append(f"   ↳ {erro_dir}")
 
             self.texto_saida.append("")
 
@@ -3934,6 +3958,12 @@ class JanelaHashes(UiClassicaMixin, UiModernaMixin, QWidget):
         palavra_arq_inicio = "arquivo" if total_arquivos == 1 else "arquivos"
         self.texto_saida.append(f"{NOME_APP} - versão {VERSAO_APP}")
         self.texto_saida.append(f"Processando {total_arquivos} {palavra_arq_inicio}...\n")
+
+        if erros_varredura:
+            self.texto_saida.append("⚠️ AVISO: Alguns diretórios não puderam ser percorridos na varredura:")
+            for erro_dir in erros_varredura:
+                self.texto_saida.append(f"   ↳ {erro_dir}")
+            self.texto_saida.append("")
 
         # Captura a flag de NFe (pode colocar essa linha lá em cima junto com 'extrair_meta')
         extrair_nfe = self.chk_nfe.isChecked()

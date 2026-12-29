@@ -55,6 +55,16 @@ class TestCaminhosLongosEUnicode(unittest.TestCase):
             # Já prefixado não duplica prefixo
             self.assertEqual(obter_caminho_io_windows(res_local), res_local)
 
+            # forcar_estendido=True aplica prefixo mesmo em raízes curtas (os.walk / extractall)
+            self.assertEqual(
+                obter_caminho_io_windows(r"E:\Evidencias", forcar_estendido=True),
+                r"\\?\E:\Evidencias",
+            )
+            self.assertEqual(
+                obter_caminho_io_windows(r"\\servidor\share", forcar_estendido=True),
+                r"\\?\UNC\servidor\share",
+            )
+
     def test_obter_caminho_longo_remove_prefixo_estendido_local_e_unc(self):
         """Confirma que obter_caminho_longo devolve caminho legível sem \\\\?\\ para exibição na interface."""
         with patch("extrator.caminhos.os.name", "nt"):
@@ -140,6 +150,96 @@ class TestCaminhosLongosEUnicode(unittest.TestCase):
             self.assertIsNone(ext_falsa)
             self.assertIn("Resolução: 32x24 pixels", relatorio)
             self.assertIn("Formato: JPEG", relatorio)
+
+    @unittest.skipUnless(os.name == "nt", "Teste real de os.walk e MAX_PATH no Windows")
+    def test_coletar_e_processar_os_walk_descobre_arquivo_em_subarvore_acima_de_260_chars(self):
+        """Parte de uma raiz curta (< 100 chars) e valida descoberta de arquivo em subpasta > 280 chars sem \\\\?\\."""
+        from unittest.mock import MagicMock
+        from extrator.ui.janela_principal import JanelaHashes
+
+        with tempfile.TemporaryDirectory() as tmp:
+            raiz_curta = os.path.join(tmp, "Evidencias")
+            self.assertLess(len(raiz_curta), 150)
+
+            pasta_profunda = os.path.join(
+                raiz_curta,
+                "Nivel_Um_" + ("A" * 85),
+                "Nivel_Dois_" + ("B" * 85),
+                "Nivel_Tres_" + ("C" * 85),
+            )
+            os.makedirs(obter_caminho_io_windows(pasta_profunda), exist_ok=True)
+            arq_profundo = os.path.join(pasta_profunda, "prova_oculta.txt")
+            self.assertGreater(len(arq_profundo), 280)
+            with open(obter_caminho_io_windows(arq_profundo), "w", encoding="utf-8") as f:
+                f.write("conteudo forense")
+
+            fake = MagicMock()
+            fake.texto_referencia.toPlainText.return_value = ""
+            JanelaHashes.coletar_e_processar(fake, [raiz_curta], override_subdirs=True)
+
+            fake.processar_arquivos.assert_called_once()
+            arquivos_encontrados = fake.processar_arquivos.call_args.args[0]
+            self.assertEqual(len(arquivos_encontrados), 1)
+            self.assertFalse(arquivos_encontrados[0].startswith("\\\\?\\"))
+            self.assertEqual(os.path.basename(arquivos_encontrados[0]), "prova_oculta.txt")
+            self.assertEqual(fake._erros_varredura_recentes, [])
+
+    @unittest.skipUnless(os.name == "nt", "Teste real de MAX_PATH no Windows")
+    def test_raw_engine_grava_json_atomico_e_imagem_dd_acima_de_260_caracteres(self):
+        """Valida gravação de _escrever_json_atomico e imagem .dd em diretório com caminho > 260 caracteres."""
+        import ctypes
+        import json
+        from extrator.aquisicao.raw_engine import _escrever_json_atomico, raw_hash_device
+
+        with tempfile.TemporaryDirectory() as tmp:
+            pasta_profunda = os.path.join(
+                tmp,
+                "Aquisicao_RAW_" + ("D" * 85),
+                "Destino_Pericial_" + ("E" * 85),
+                "Evidencia_Final_" + ("F" * 85),
+            )
+            destino_json = os.path.join(pasta_profunda, "resultado.json")
+            destino_dd = os.path.join(pasta_profunda, "disco.dd")
+            self.assertGreater(len(destino_dd), 260)
+
+            _escrever_json_atomico(destino_json, {"ok": True, "percent": 100}, indent=2)
+            with open(obter_caminho_io_windows(destino_json), "r", encoding="utf-8") as f:
+                self.assertEqual(json.load(f), {"ok": True, "percent": 100})
+
+            payload = b"SETOR_FORENSE_512" * 30
+            lido = [False]
+
+            def fake_read(_h, buf, to_read, br_ptr, _ov):
+                if lido[0]:
+                    br_ptr._obj.value = 0
+                    return 1
+                lido[0] = True
+                bloco = payload[:to_read]
+                ctypes.memmove(buf, bloco, len(bloco))
+                br_ptr._obj.value = len(bloco)
+                return 1
+
+            with (
+                patch("extrator.aquisicao.raw_engine.open_device_readonly", return_value=77),
+                patch("extrator.aquisicao.raw_engine.CloseHandle") as mock_close,
+                patch("extrator.aquisicao.raw_engine.device_get_length_bytes", return_value=len(payload)),
+                patch("extrator.aquisicao.raw_engine.ReadFile", side_effect=fake_read),
+                patch("extrator.aquisicao.raw_engine.is_device_cdrom", return_value=False),
+            ):
+                res = raw_hash_device(
+                    device_path=r"\\.\PhysicalDrive9",
+                    algos=["SHA-256"],
+                    chunk_size=4096,
+                    progress_json_path=os.path.join(pasta_profunda, "progresso.json"),
+                    cancel_flag_path=None,
+                    image_out_path=destino_dd,
+                )
+
+            self.assertFalse(res["cancelado"])
+            self.assertEqual(res["bytes_read"], len(payload))
+            with open(obter_caminho_io_windows(destino_dd), "rb") as f:
+                self.assertEqual(f.read(), payload)
+            mock_close.assert_called_once_with(77)
 
 
 if __name__ == "__main__":
