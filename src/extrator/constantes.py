@@ -131,4 +131,17 @@ MAPA_MODELO_DETALHADO = {
     '65': 'NFC-e (Nota Fiscal de Consumidor)',
     '67': 'CT-e OS (Conhecimento de Transporte para Outros Serviços)',
 }
+
+# Formas/Tipos de Emissão oficiais SEFAZ (dígito tpEmis na posição 34 da chave de 44 dígitos)
+MAPA_TIPO_EMISSAO = {
+    '1': 'Emissão Normal',
+    '2': 'Contingência FS-IA',
+    '3': 'Contingência SCAN / Regime Especial NFF',
+    '4': 'Contingência EPEC / DPEC',
+    '5': 'Contingência FS-DA',
+    '6': 'Contingência SVC-AN',
+    '7': 'Contingência SVC-RS',
+    '8': 'Contingência SVC-SP',
+    '9': 'Contingência Off-line (NFC-e)',
+}
 # ------------------------------------------------------

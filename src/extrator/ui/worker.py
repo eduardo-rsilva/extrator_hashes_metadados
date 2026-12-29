@@ -17,7 +17,7 @@ from PySide6.QtCore import QThread, Signal
 from ..aquisicao.win32_raw import DRIVE_CDROM, get_drive_type
 from ..atualizacoes import executar_atualizacao_automatica
 from ..caminhos import normalizar_caminho_exibicao, obter_caminho_io_windows
-from ..constantes import MAPA_MODELO_DETALHADO, MAPA_UF
+from ..constantes import MAPA_MODELO_DETALHADO, MAPA_TIPO_EMISSAO, MAPA_UF
 from ..forense.bibliotecas import obter_motor_magic
 from ..forense.hashing import detectar_arquivo_vazio
 from ..forense.metadados import obter_metadados_avancados
@@ -564,6 +564,9 @@ class WorkerExtracao(QThread):
                     cod_modelo = chave[20:22]
                     modelo_traduzido = MAPA_MODELO_DETALHADO.get(cod_modelo, "Modelo Desconhecido")
 
+                    cod_tp_emis = chave[34:35]
+                    tp_emis_traduzido = MAPA_TIPO_EMISSAO.get(cod_tp_emis, "Tipo Desconhecido")
+
                     self.sig_texto_append.emit(f"    ▪ Chave de Acesso : {chave}")
                     self.sig_texto_append.emit(f"    ▪ UF do Emitente  : {cod_uf} - {uf_traduzida}")
                     self.sig_texto_append.emit(f"    ▪ Mês/Ano Emissão : {mes_ano}")
@@ -571,7 +574,8 @@ class WorkerExtracao(QThread):
                     self.sig_texto_append.emit(f"    ▪ Modelo da Nota  : {cod_modelo} - {modelo_traduzido}")
                     self.sig_texto_append.emit(f"    ▪ Série           : {serie}")
                     self.sig_texto_append.emit(f"    ▪ Número da Nota  : {numero}")
-                    self.sig_texto_append.emit(f"    ▪ Código Numérico : {chave[34:43]}")
+                    self.sig_texto_append.emit(f"    ▪ Tipo de Emissão : {cod_tp_emis} - {tp_emis_traduzido}")
+                    self.sig_texto_append.emit(f"    ▪ Código Numérico : {chave[35:43]}")
                     self.sig_texto_append.emit(f"    ▪ Díg. Verificador: {chave[43:44]}")
 
                 # Fallback: Se for nota municipal/serviço sem chave de 44, imprime o que tiver

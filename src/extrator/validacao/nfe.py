@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+import os
 import re
 import zipfile
 import xml.etree.ElementTree as ET
@@ -12,7 +13,7 @@ def extrair_dados_nfe(caminho_arquivo, mime_real=None):
     """Busca Número e Chave de Acesso de Notas Fiscais mapeando o formato real (Magic Bytes)."""
     caminho_seguro = obter_caminho_io_windows(caminho_arquivo)
 
-    extensao_original = str(caminho_arquivo).lower().split('.')[-1]
+    extensao_original = os.path.splitext(os.path.basename(str(caminho_arquivo)))[1].lstrip('.').lower()
     extensao_operacional = extensao_original
     resultados = []
     texto_bruto = ""

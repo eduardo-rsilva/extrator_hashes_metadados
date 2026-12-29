@@ -746,6 +746,42 @@ class TestProgressoEtaEStatusRaw(unittest.TestCase):
             fake.lbl_progresso_total.setText.assert_called_with("Progresso RAW - Cancelado / Erro")
             fake.btn_cancelar.setEnabled.assert_called_with(False)
 
+    def test_worker_relatorio_nfe_separa_tipo_emissao_e_codigo_numerico_8_digitos(self):
+        """Confirma separação correta de tpEmis (posição 34) e cNF (posições 35..42) no relatório NF-e do worker."""
+        from pathlib import Path
+        import tempfile
+
+        base43 = "35" + "2603" + "11222333000181" + "55" + "001" + "000000321" + "9" + "87654321"
+        soma = sum(int(d) * (2 + ((len(base43) - 1 - i) % 8)) for i, d in enumerate(base43))
+        resto = soma % 11
+        dv = 0 if resto in (0, 1) else 11 - resto
+        chave = f"{base43}{dv}"
+        self.assertEqual(len(chave), 44)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            arq = Path(tmp) / "nota_teste.txt"
+            arq.write_text(f"Chave: {chave}\n", encoding="utf-8")
+
+            worker = WorkerExtracao(
+                lista_arquivos=[str(arq)],
+                info_drive=None,
+                texto_custodia="",
+                veio_de_pdf=False,
+                algos_selecionados=["SHA-256"],
+                extrair_meta=False,
+                extrair_raw=False,
+                extrair_nfe=True,
+            )
+            linhas = []
+            worker.sig_texto_append.connect(linhas.append)
+            worker.run()
+
+            texto_relatorio = "\n".join(linhas)
+            self.assertIn("Tipo de Emissão : 9 - Contingência Off-line (NFC-e)", texto_relatorio)
+            self.assertIn("Código Numérico : 87654321", texto_relatorio)
+            self.assertIn(f"Díg. Verificador: {dv}", texto_relatorio)
+            self.assertNotIn("Código Numérico : 987654321", texto_relatorio)
+
 
 if __name__ == "__main__":
     unittest.main()

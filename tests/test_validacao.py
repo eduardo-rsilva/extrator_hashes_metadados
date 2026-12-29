@@ -464,6 +464,22 @@ class TestValidacaoNfe(unittest.TestCase):
             self.assertEqual([r["chave"] for r in res], [chave1, chave2])
             self.assertTrue(all(r["valida"] for r in res))
 
+    def test_extrair_dados_nfe_arquivo_sem_extensao_em_pasta_com_ponto(self):
+        """Valida que extrair_dados_nfe ignora pontos no nome da pasta ao identificar a extensão do arquivo."""
+        chave = _gerar_chave_nfe_valida(numero="000009999", cnf="87654321")
+        with tempfile.TemporaryDirectory() as tmp:
+            pasta_com_ponto = Path(tmp) / "Dr. Joao.pdf"
+            pasta_com_ponto.mkdir()
+            arq_sem_ext = pasta_com_ponto / "documento_sem_extensao"
+            arq_sem_ext.write_text(f"Chave de Acesso: {chave}\n", encoding="utf-8")
+
+            # Sem MIME, o arquivo não tem extensão (não deve ser confundido com '.pdf' da pasta)
+            self.assertIsNone(extrair_dados_nfe(str(arq_sem_ext)))
+            # Com MIME real text/plain, extrai normalmente a chave
+            res = extrair_dados_nfe(str(arq_sem_ext), mime_real="text/plain")
+            self.assertIsNotNone(res)
+            self.assertEqual(res[0]["chave"], chave)
+
 
 if __name__ == "__main__":
     unittest.main()
