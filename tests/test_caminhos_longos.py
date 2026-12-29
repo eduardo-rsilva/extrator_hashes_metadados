@@ -241,6 +241,41 @@ class TestCaminhosLongosEUnicode(unittest.TestCase):
                 self.assertEqual(f.read(), payload)
             mock_close.assert_called_once_with(77)
 
+    @unittest.skipUnless(os.name == "nt", "Teste real de MAX_PATH no Windows")
+    def test_deteccao_binarios_e_disk_usage_acima_de_260_caracteres(self):
+        """Valida localização de ExifTool/ewfacquire/ewfverify e shutil.disk_usage em diretório > 260 caracteres."""
+        import shutil
+        from extrator import caminhos as mod_caminhos
+
+        with tempfile.TemporaryDirectory() as tmp:
+            base_profunda = os.path.join(
+                tmp,
+                "Instalacao_Extrator_" + ("G" * 80),
+                "Subnivel_Profundo_" + ("H" * 80),
+                "Extrator_v7_" + ("I" * 80),
+            )
+            pasta_exif = os.path.join(base_profunda, "exiftool-13.59_64")
+            pasta_ewf = os.path.join(base_profunda, "ewf")
+            os.makedirs(obter_caminho_io_windows(pasta_exif), exist_ok=True)
+            os.makedirs(obter_caminho_io_windows(pasta_ewf), exist_ok=True)
+
+            arq_exif = os.path.join(pasta_exif, "exiftool.exe")
+            arq_acq = os.path.join(pasta_ewf, "ewfacquire.exe")
+            arq_ver = os.path.join(pasta_ewf, "ewfverify.exe")
+            self.assertGreater(len(arq_exif), 260)
+
+            for arq in (arq_exif, arq_acq, arq_ver):
+                with open(obter_caminho_io_windows(arq), "wb") as f:
+                    f.write(b"MZ")
+
+            uso = shutil.disk_usage(obter_caminho_io_windows(base_profunda))
+            self.assertGreater(uso.free, 0)
+
+            with patch.object(mod_caminhos, "BASE_DIR", Path(base_profunda)):
+                self.assertEqual(mod_caminhos.obter_caminho_exiftool(), arq_exif)
+                self.assertEqual(mod_caminhos.obter_caminho_ewfacquire(), arq_acq)
+                self.assertEqual(mod_caminhos.obter_caminho_ewfverify(), arq_ver)
+
 
 if __name__ == "__main__":
     unittest.main()

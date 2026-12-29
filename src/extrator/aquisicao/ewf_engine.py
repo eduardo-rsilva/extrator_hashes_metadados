@@ -283,7 +283,7 @@ def executar_aquisicao_e01_ewf(
     if tamanho_origem_bytes > 0:
         try:
             dir_destino = os.path.dirname(caminho_destino)
-            uso_destino = shutil.disk_usage(dir_destino)
+            uso_destino = shutil.disk_usage(obter_caminho_io_windows(dir_destino))
             espaco_livre = uso_destino.free
 
             # Margem de segurança de 100 MB para logs e metadados E01

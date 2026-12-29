@@ -2067,7 +2067,7 @@ class JanelaHashes(UiClassicaMixin, UiModernaMixin, QWidget):
                     # ---> VALIDAÇÃO DE SEGURANÇA 2: ESPAÇO INSUFICIENTE NO DESTINO <---
                     if tamanho_origem_bytes > 0:
                         try:
-                            uso_destino = shutil.disk_usage(diretorio_escolhido)
+                            uso_destino = shutil.disk_usage(obter_caminho_io_windows(diretorio_escolhido))
                             espaco_livre = uso_destino.free
 
                             # Adiciona uma pequena folga de segurança de 100 MB (para relatórios, metadados E01, ewf log)

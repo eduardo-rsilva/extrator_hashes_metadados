@@ -2,7 +2,7 @@
 import mimetypes
 import os
 
-from ..caminhos import BASE_DIR, obter_caminho_curto_dos
+from ..caminhos import BASE_DIR, obter_caminho_curto_dos, obter_caminho_io_windows
 
 # --- TENTATIVA DE IMPORTAR BIBLIOTECAS DE METADADOS ---
 try:
@@ -86,7 +86,7 @@ def inicializar_mimetypes(texto_saida=None):
     if _MIME_TYPES_CARREGADO:
         return
 
-    caminho_arquivo_mime = str(BASE_DIR / "magic" / "mime.types")
+    caminho_arquivo_mime = obter_caminho_io_windows(str(BASE_DIR / "magic" / "mime.types"))
     if os.path.exists(caminho_arquivo_mime):
         # Força a leitura do arquivo limpo, impedindo que o Python varra o Registro do Windows
         mimetypes.init(files=[caminho_arquivo_mime])
@@ -107,17 +107,19 @@ def obter_motor_magic():
     if _MOTOR_MAGIC_CACHE is not None:
         return _MOTOR_MAGIC_CACHE
 
-    caminho_magic_dir = BASE_DIR / "magic"
-    caminho_db = str(caminho_magic_dir / "magic.mgc")
+    caminho_magic_dir_str = str(BASE_DIR / "magic")
+    caminho_magic_dir_io = obter_caminho_io_windows(caminho_magic_dir_str)
+    caminho_db = str(BASE_DIR / "magic" / "magic.mgc")
+    caminho_db_io = obter_caminho_io_windows(caminho_db)
 
-    if hasattr(os, 'add_dll_directory') and caminho_magic_dir.exists():
-        os.add_dll_directory(str(caminho_magic_dir))
+    if hasattr(os, 'add_dll_directory') and os.path.isdir(caminho_magic_dir_io):
+        os.add_dll_directory(obter_caminho_curto_dos(caminho_magic_dir_str))
 
-    os.environ['PATH'] = str(caminho_magic_dir) + os.pathsep + os.environ.get('PATH', '')
+    os.environ['PATH'] = obter_caminho_curto_dos(caminho_magic_dir_str) + os.pathsep + os.environ.get('PATH', '')
 
     magic = __import__('magic')
 
-    if os.path.exists(caminho_db):
+    if os.path.exists(caminho_db_io):
         # Utiliza a função global para blindar o caminho contra acentos no C runtime
         caminho_db_seguro = obter_caminho_curto_dos(caminho_db)
         _MOTOR_MAGIC_CACHE = magic.Magic(magic_file=caminho_db_seguro, mime=True)

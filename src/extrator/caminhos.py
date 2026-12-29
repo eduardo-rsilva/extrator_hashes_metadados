@@ -179,7 +179,7 @@ def obter_caminho_exiftool():
     ]
 
     for caminho in caminhos_tentativa:
-        if caminho.exists():
+        if os.path.exists(obter_caminho_io_windows(str(caminho))):
             return str(caminho)
 
     return None
@@ -194,7 +194,7 @@ def obter_caminho_ewfacquire():
         BASE_DIR / "bin" / nome_executavel
     ]
     for caminho in caminhos_tentativa:
-        if caminho.exists():
+        if os.path.exists(obter_caminho_io_windows(str(caminho))):
             return str(caminho)
     return None
 
@@ -208,7 +208,7 @@ def obter_caminho_ewfverify():
         BASE_DIR / "bin" / nome_executavel
     ]
     for caminho in caminhos_tentativa:
-        if caminho.exists():
+        if os.path.exists(obter_caminho_io_windows(str(caminho))):
             return str(caminho)
     return None
 
