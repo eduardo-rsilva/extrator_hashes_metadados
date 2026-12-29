@@ -27,6 +27,26 @@ from .win32_raw import (
 )
 
 
+def _escrever_json_atomico(caminho: str, payload: dict, *, indent: int | None = None) -> None:
+    """Grava JSON em arquivo temporário no mesmo diretório e substitui atomicamente via os.replace."""
+    pasta = os.path.dirname(os.path.abspath(caminho))
+    if pasta:
+        os.makedirs(pasta, exist_ok=True)
+    caminho_tmp = f"{caminho}.tmp.{os.getpid()}"
+    try:
+        with open(caminho_tmp, "w", encoding="utf-8") as f:
+            json.dump(payload, f, ensure_ascii=False, indent=indent)
+            f.flush()
+        os.replace(caminho_tmp, caminho)
+    except Exception:
+        try:
+            if os.path.exists(caminho_tmp):
+                os.remove(caminho_tmp)
+        except OSError:
+            pass
+        raise
+
+
 def raw_hash_device(
         device_path: str,
         algos: list[str],
@@ -209,9 +229,7 @@ def raw_hash_device(
                         "ts": now,
                     }
                     try:
-                        os.makedirs(os.path.dirname(progress_json_path), exist_ok=True)
-                        with open(progress_json_path, "w", encoding="utf-8") as f:
-                            json.dump(tmp, f, ensure_ascii=False)
+                        _escrever_json_atomico(progress_json_path, tmp)
                     except Exception:
                         pass
                     last_progress_write = now
@@ -250,9 +268,7 @@ def raw_hash_device(
                     "ts": now,
                 }
                 try:
-                    os.makedirs(os.path.dirname(progress_json_path), exist_ok=True)
-                    with open(progress_json_path, "w", encoding="utf-8") as f:
-                        json.dump(tmp, f, ensure_ascii=False)
+                    _escrever_json_atomico(progress_json_path, tmp)
                 except Exception:
                     pass
                 last_progress_write = now
@@ -398,9 +414,7 @@ def cli_raw_mode_main(argv=None) -> int:
     if is_hardware_scope and is_device_cdrom(args.device):
         payload = {"ok": False,
                    "error": "OPERAÇÃO ABORTADA: A extração física de hardware não é suportada nativamente em mídias ópticas (CD/DVD). O acesso deve ser feito pelo volume lógico."}
-        os.makedirs(os.path.dirname(out_path), exist_ok=True)
-        with open(out_path, "w", encoding="utf-8") as f:
-            json.dump(payload, f, ensure_ascii=False, indent=2)
+        _escrever_json_atomico(out_path, payload, indent=2)
         return 0
 
     lock_f = None
@@ -411,9 +425,7 @@ def cli_raw_mode_main(argv=None) -> int:
                 "ok": False,
                 "error": f"JÁ EXISTE AQUISIÇÃO RAW EM ANDAMENTO PARA ESTE DRIVE: {args.device}"
             }
-            os.makedirs(os.path.dirname(out_path), exist_ok=True)
-            with open(out_path, "w", encoding="utf-8") as f:
-                json.dump(payload, f, ensure_ascii=False, indent=2)
+            _escrever_json_atomico(out_path, payload, indent=2)
             return 0
 
         res = raw_hash_device(
@@ -435,8 +447,6 @@ def cli_raw_mode_main(argv=None) -> int:
         if lock_f:
             release_raw_device_lock(lock_f)
 
-    os.makedirs(os.path.dirname(out_path), exist_ok=True)
-    with open(out_path, "w", encoding="utf-8") as f:
-        json.dump(payload, f, ensure_ascii=False, indent=2)
+    _escrever_json_atomico(out_path, payload, indent=2)
 
     return 0

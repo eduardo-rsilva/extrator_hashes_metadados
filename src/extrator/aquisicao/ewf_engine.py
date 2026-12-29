@@ -14,6 +14,26 @@ from ..caminhos import (
 from .win32_raw import CloseHandle, device_get_length_bytes, open_device_readonly
 
 
+def _decodificar_saida_powershell(raw_bytes: bytes) -> str:
+    """Decodifica logs gerados pelo PowerShell/Tee-Object (UTF-16LE, UTF-8 ou CP1252) preservando acentos."""
+    if not raw_bytes:
+        return ""
+
+    if raw_bytes.startswith((b"\xff\xfe", b"\xfe\xff")):
+        texto = raw_bytes.decode("utf-16", errors="replace")
+    elif b"\x00" in raw_bytes:
+        # UTF-16LE sem BOM (comum quando o PowerShell grava em UTF-16 sem cabeçalho)
+        texto = raw_bytes.decode("utf-16-le", errors="replace")
+    else:
+        try:
+            texto = raw_bytes.decode("utf-8-sig")
+        except UnicodeDecodeError:
+            texto = raw_bytes.decode("cp1252", errors="replace")
+
+    # Remove qualquer caractere nulo residual para não truncar o Clipboard do Windows
+    return texto.replace("\x00", "")
+
+
 def _formatar_literal_ps(texto: str) -> str:
     """Envolve texto em literal PowerShell de aspas simples (sem expansão de $, ` ou aspas duplas)."""
     return "'" + str(texto).replace("'", "''") + "'"
@@ -138,13 +158,12 @@ def verificar_integridade_automatica(caminho_imagem_e01, hash_sha256_log, on_tic
                 on_tick()
             time.sleep(0.1)
 
-        # Lê o log bruto em BYTES para remover os Null Bytes injetados pelo UTF-16 do PowerShell
+        # Lê o log bruto em BYTES e decodifica preservando UTF-16LE/UTF-8/CP1252 sem bytes nulos
         saida_terminal = ""
         if os.path.exists(caminho_log_temp):
             with open(caminho_log_temp, "rb") as f:
                 raw_bytes = f.read()
-                # Essa linha mágica conserta o Clipboard do Windows e o formato da string!
-                saida_terminal = raw_bytes.replace(b'\x00', b'').decode('utf-8', errors='ignore')
+                saida_terminal = _decodificar_saida_powershell(raw_bytes)
 
             # Apaga o arquivo temporário silenciosamente
             try:
@@ -291,7 +310,7 @@ def executar_aquisicao_e01_ewf(
         try:
             with open(caminho_log_temp, "rb") as f_temp:
                 raw_bytes = f_temp.read()
-                saida_texto = raw_bytes.replace(b'\x00', b'').decode('utf-8', errors='ignore')
+                saida_texto = _decodificar_saida_powershell(raw_bytes)
 
                 linhas = [l.strip() for l in saida_texto.splitlines() if l.strip()]
 

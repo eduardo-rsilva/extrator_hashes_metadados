@@ -22,7 +22,9 @@ from extrator.forense.hashing import (
 from extrator.forense.sistema_windows import (
     formatar_bytes_dinamico,
     listar_discos_fisicos_windows,
+    obter_info_hardware_por_letra,
     obter_info_volume,
+    obter_serial_hardware,
 )
 
 TODOS_ALGOS = ["CRC32", "MD5", "SHA-1", "SHA-256", "SHA-384", "SHA-512"]
@@ -235,6 +237,51 @@ class TestSistemaWindows(unittest.TestCase):
         self.assertEqual(info["unidade"].upper(), drive_so.upper())
         self.assertRegex(info["serial"], r"^[0-9A-F]{4}-[0-9A-F]{4}$")
         self.assertTrue(bool(info["sistema_arquivos"]))
+
+    def test_obter_info_hardware_por_letra_usa_timeout_e_trata_expiracao(self):
+        """Valida passagem de timeout=10 na consulta PowerShell por letra e retorno seguro quando o comando expira."""
+        fake_ok = subprocess.CompletedProcess(
+            args=["powershell"], returncode=0, stdout="USB\nSanDisk Ultra\nSER123456\n", stderr=""
+        )
+        with patch("extrator.forense.sistema_windows.subprocess.run", return_value=fake_ok) as mock_run:
+            info = obter_info_hardware_por_letra("E:\\")
+
+        self.assertEqual(mock_run.call_args.kwargs.get("timeout"), 10)
+        self.assertEqual(info, {"bus_type": "USB", "modelo_fabricante": "SanDisk Ultra", "serial": "SER123456"})
+
+        with patch(
+            "extrator.forense.sistema_windows.subprocess.run",
+            side_effect=subprocess.TimeoutExpired(cmd="powershell", timeout=10),
+        ):
+            info_timeout = obter_info_hardware_por_letra("E:")
+
+        self.assertEqual(
+            info_timeout,
+            {"bus_type": "Não detectado", "modelo_fabricante": "Não detectado", "serial": "Não detectado"},
+        )
+
+    def test_obter_serial_hardware_usa_get_ciminstance_e_timeout(self):
+        """Confirma migração para Get-CimInstance com timeout=10 e fallback limpo em caso de TimeoutExpired."""
+        fake_ok = subprocess.CompletedProcess(
+            args=["powershell"], returncode=0, stdout="SN-987654\n", stderr=""
+        )
+        with patch("extrator.forense.sistema_windows.subprocess.run", return_value=fake_ok) as mock_run:
+            serial = obter_serial_hardware(r"\\.\PHYSICALDRIVE2")
+
+        cmd_args = mock_run.call_args.args[0]
+        script_ps = cmd_args[-1]
+        self.assertIn("Get-CimInstance", script_ps)
+        self.assertNotIn("Get-WmiObject", script_ps)
+        self.assertEqual(mock_run.call_args.kwargs.get("timeout"), 10)
+        self.assertEqual(serial, "SN-987654")
+
+        with patch(
+            "extrator.forense.sistema_windows.subprocess.run",
+            side_effect=subprocess.TimeoutExpired(cmd="powershell", timeout=10),
+        ):
+            serial_timeout = obter_serial_hardware("2")
+
+        self.assertEqual(serial_timeout, "Não detectado / Indisponível")
 
 
 if __name__ == "__main__":

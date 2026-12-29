@@ -1457,7 +1457,7 @@ class JanelaHashes(UiClassicaMixin, UiModernaMixin, QWidget):
                 ps_script = f"Get-Partition -DriveLetter {letra} | Get-Disk | Select-Object -ExpandProperty SerialNumber"
                 resultado = subprocess.run(
                     ["powershell", "-NoProfile", "-Command", ps_script],
-                    capture_output=True, text=True, creationflags=0x08000000
+                    capture_output=True, text=True, timeout=10, creationflags=0x08000000
                 )
                 saida = resultado.stdout.strip()
                 if saida:

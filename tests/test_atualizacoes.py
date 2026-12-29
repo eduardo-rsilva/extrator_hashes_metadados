@@ -3,6 +3,7 @@
 
 import io
 from pathlib import Path
+import random
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -17,10 +18,12 @@ from extrator.atualizacoes import (
 
 class _FakeHttpResponse:
     def __init__(self, payload: bytes):
-        self._payload = payload
+        self._stream = io.BytesIO(payload)
+        self.read_sizes: list[int] = []
 
-    def read(self) -> bytes:
-        return self._payload
+    def read(self, size: int = -1) -> bytes:
+        self.read_sizes.append(size)
+        return self._stream.read(size)
 
     def __enter__(self):
         return self
@@ -138,6 +141,68 @@ class TestAtualizacoesSideBySide(unittest.TestCase):
             self.assertEqual(res["status"], "erro_preparar_dir")
             self.assertFalse((pasta_temp / "extrator_update_7.4.0.zip").exists(), "ZIP órfão permaneceu em Temp")
             self.assertTrue(marcador.is_file(), "Pasta anterior bloqueada não deveria ser removida")
+
+    def test_download_usa_timeout_e_leitura_em_chunks_com_limpeza_em_timeout(self):
+        """Valida timeout=30 em urlopen, download em blocos de 64 KiB e remoção do ZIP parcial se o socket expirar."""
+        # Gera ZIP determinístico e incompressível maior que 64 KiB para exercitar múltiplas leituras em streaming
+        payload_grande = random.Random(42).randbytes(90_000)
+        zip_bytes = _gerar_zip_em_memoria({"grande.bin": payload_grande})
+        self.assertGreater(len(zip_bytes), 65536)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            pasta_atual = root / "Extrator_ERS-IC-SP-NIC_v7.3.1"
+            pasta_atual.mkdir()
+            pasta_temp = root / "temp"
+            pasta_temp.mkdir()
+
+            fake_resp = _FakeHttpResponse(zip_bytes)
+            with (
+                patch("extrator.atualizacoes.is_running_compiled", return_value=False),
+                patch("extrator.atualizacoes.BASE_DIR", pasta_atual),
+                patch("extrator.atualizacoes.tempfile.gettempdir", return_value=str(pasta_temp)),
+                patch("extrator.atualizacoes.obter_caminho_io_windows", side_effect=lambda p: p),
+                patch("extrator.atualizacoes.urllib.request.urlopen", return_value=fake_resp) as mock_urlopen,
+            ):
+                res = executar_atualizacao_automatica("https://exemplo/release.zip", "v7.4.0")
+
+            self.assertEqual(res["status"], "sucesso")
+            self.assertEqual(mock_urlopen.call_args.kwargs.get("timeout"), 30)
+            self.assertGreaterEqual(len(fake_resp.read_sizes), 3)
+            self.assertTrue(all(sz == 65536 for sz in fake_resp.read_sizes))
+            self.assertEqual(
+                (root / "Extrator_ERS-IC-SP-NIC_v7.4.0" / "grande.bin").read_bytes(),
+                payload_grande,
+            )
+
+            # Simula travamento de rede após o primeiro bloco e confirma limpeza do ZIP parcial
+            class _TimeoutStreamResponse:
+                def __init__(self):
+                    self._calls = 0
+
+                def read(self, _size: int = -1) -> bytes:
+                    self._calls += 1
+                    if self._calls == 1:
+                        return b"PK\x03\x04parcial"
+                    raise TimeoutError("timed out")
+
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, exc_type, exc, tb):
+                    return False
+
+            with (
+                patch("extrator.atualizacoes.is_running_compiled", return_value=False),
+                patch("extrator.atualizacoes.BASE_DIR", pasta_atual),
+                patch("extrator.atualizacoes.tempfile.gettempdir", return_value=str(pasta_temp)),
+                patch("extrator.atualizacoes.obter_caminho_io_windows", side_effect=lambda p: p),
+                patch("extrator.atualizacoes.urllib.request.urlopen", return_value=_TimeoutStreamResponse()),
+            ):
+                res_timeout = executar_atualizacao_automatica("https://exemplo/release.zip", "v7.4.1")
+
+            self.assertEqual(res_timeout["status"], "erro_geral")
+            self.assertFalse((pasta_temp / "extrator_update_7.4.1.zip").exists())
 
 
 if __name__ == "__main__":

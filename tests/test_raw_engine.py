@@ -3,13 +3,14 @@
 
 import ctypes
 import hashlib
+import json
 from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
 
 import tests  # noqa: F401 - garante src/ em sys.path
-from extrator.aquisicao.raw_engine import raw_hash_device
+from extrator.aquisicao.raw_engine import _escrever_json_atomico, raw_hash_device
 
 
 class _FakeRawDevice:
@@ -219,6 +220,37 @@ class TestRawEngineFallbackBadBlocks(unittest.TestCase):
             self.assertEqual(img_path.read_bytes(), esperado_bytes)
             self.assertEqual(res["hashes"]["SHA-256"], hashlib.sha256(esperado_bytes).hexdigest().upper())
             mock_close.assert_called_once_with(404)
+
+
+class TestRawEngineJsonAtomico(unittest.TestCase):
+    """Valida gravação atômica de progresso e resultado JSON sem deixar arquivos temporários órfãos."""
+
+    def test_escrever_json_atomico_substitui_sem_deixar_temporario(self):
+        """Confirma que _escrever_json_atomico cria o JSON final íntegro e não deixa arquivos .tmp no diretório."""
+        with tempfile.TemporaryDirectory() as tmp:
+            destino = Path(tmp) / "subpasta" / "progresso.json"
+            payload = {"percent": 42, "bytes_read": 4096, "status": "em_andamento"}
+
+            _escrever_json_atomico(str(destino), payload, indent=2)
+
+            self.assertTrue(destino.is_file())
+            self.assertEqual(json.loads(destino.read_text(encoding="utf-8")), payload)
+            restantes = [p.name for p in destino.parent.iterdir()]
+            self.assertEqual(restantes, ["progresso.json"])
+
+    def test_escrever_json_atomico_preserva_arquivo_anterior_em_caso_de_falha(self):
+        """Força erro durante serialização JSON e valida que a versão anterior permanece íntegra sem sobras .tmp."""
+        with tempfile.TemporaryDirectory() as tmp:
+            destino = Path(tmp) / "resultado.json"
+            inicial = {"ok": True, "percent": 10}
+            _escrever_json_atomico(str(destino), inicial)
+
+            with self.assertRaises(TypeError):
+                _escrever_json_atomico(str(destino), {"invalido": object()})
+
+            self.assertEqual(json.loads(destino.read_text(encoding="utf-8")), inicial)
+            restantes = [p.name for p in destino.parent.iterdir()]
+            self.assertEqual(restantes, ["resultado.json"])
 
 
 if __name__ == "__main__":

@@ -11,6 +11,7 @@ import unittest
 
 import tests  # noqa: F401 - garante src/ em sys.path
 from extrator.aquisicao.ewf_engine import (
+    _decodificar_saida_powershell,
     _formatar_arg_nativo_ps,
     _formatar_literal_ps,
     _higienizar_metadado_ewf,
@@ -146,6 +147,34 @@ class TestEwfEnginePowerShellEscaping(unittest.TestCase):
             self.assertEqual(recebidos[recebidos.index("-E") + 1], laudo_orig)
             self.assertEqual(recebidos[recebidos.index("-e") + 1], "Dr. Joao d'Avila")
             self.assertEqual(recebidos[-1], r"\\.\PhysicalDrive9")
+
+
+class TestEwfEngineDecodificacaoPowerShell(unittest.TestCase):
+    """Valida decodificação de logs do PowerShell/Tee-Object preservando acentuação e removendo bytes nulos."""
+
+    def test_decodifica_utf16_com_e_sem_bom_preservando_acentos_e_sem_bytes_nulos(self):
+        """Testa UTF-16LE com BOM, UTF-16BE com BOM e UTF-16LE sem BOM contendo acentos portugueses."""
+        frase = "Operação concluída: verificação à prova de falhas (São Paulo)\r\n"
+
+        casos = [
+            ("utf-16le-bom", b"\xff\xfe" + frase.encode("utf-16-le")),
+            ("utf-16be-bom", b"\xfe\xff" + frase.encode("utf-16-be")),
+            ("utf-16le-sem-bom", frase.encode("utf-16-le")),
+        ]
+        for nome, bruto in casos:
+            with self.subTest(codificacao=nome):
+                texto = _decodificar_saida_powershell(bruto)
+                self.assertEqual(texto, frase)
+                self.assertNotIn("\x00", texto)
+
+    def test_decodifica_utf8_cp1252_e_bytes_vazios(self):
+        """Confirma suporte a UTF-8 (com/sem BOM), fallback CP1252 (ANSI Windows) e entrada vazia."""
+        frase = "Evidência nº 42 — aquisição concluída"
+
+        self.assertEqual(_decodificar_saida_powershell(b""), "")
+        self.assertEqual(_decodificar_saida_powershell(frase.encode("utf-8")), frase)
+        self.assertEqual(_decodificar_saida_powershell(b"\xef\xbb\xbf" + frase.encode("utf-8")), frase)
+        self.assertEqual(_decodificar_saida_powershell(frase.encode("cp1252")), frase)
 
 
 if __name__ == "__main__":

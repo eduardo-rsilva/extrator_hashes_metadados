@@ -231,8 +231,12 @@ def executar_atualizacao_automatica(
         contexto_ssl = ssl._create_unverified_context()  # Evita erros de proxy em redes policiais
 
         req = urllib.request.Request(url_download_zip, headers={'User-Agent': 'Mozilla/5.0'})
-        with urllib.request.urlopen(req, context=contexto_ssl) as response, open(caminho_zip, 'wb') as out_file:
-            out_file.write(response.read())
+        with urllib.request.urlopen(req, timeout=30, context=contexto_ssl) as response, open(caminho_zip, 'wb') as out_file:
+            while True:
+                bloco = response.read(65536)
+                if not bloco:
+                    break
+                out_file.write(bloco)
 
         # 2. Descompactar
         _notificar(f"📦 2/3 - Extraindo arquivos para a nova pasta:\n   ↳ {pasta_extracao}", processar_eventos=True)

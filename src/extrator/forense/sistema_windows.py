@@ -121,7 +121,7 @@ def obter_info_hardware_por_letra(letra_unidade: str) -> dict:
     try:
         resultado = subprocess.run(
             ["powershell", "-NoProfile", "-Command", ps_script],
-            capture_output=True, text=True, creationflags=0x08000000
+            capture_output=True, text=True, timeout=10, creationflags=0x08000000
         )
 
         # Filtra as linhas de saída vazias
@@ -184,7 +184,7 @@ def obter_serial_hardware(disk_number) -> str:
         # 2. Script PowerShell que busca o Serial.
         # Se for vazio, pega o PNPDeviceID, corta a parte final e remove o sufixo "&0" do Windows.
         ps_script = (
-            f"$d = Get-WmiObject Win32_DiskDrive -Filter 'Index={disk_index}'; "
+            f"$d = Get-CimInstance -ClassName Win32_DiskDrive -Filter 'Index={disk_index}'; "
             f"if ($d.SerialNumber -and $d.SerialNumber.Trim() -ne '') {{ "
             f"    Write-Output $d.SerialNumber.Trim() "
             f"}} elseif ($d.PNPDeviceID) {{ "
@@ -197,7 +197,7 @@ def obter_serial_hardware(disk_number) -> str:
 
         resultado = subprocess.run(
             ["powershell", "-NoProfile", "-Command", ps_script],
-            capture_output=True, text=True, creationflags=creationflags
+            capture_output=True, text=True, timeout=10, creationflags=creationflags
         )
 
         serial = resultado.stdout.strip()
