@@ -2369,12 +2369,12 @@ class JanelaHashes(UiClassicaMixin, UiModernaMixin, QWidget):
                 # NOVA SEÇÃO: CAPTURA DO HASH NATIVO DO EWFACQUIRE
                 # ========================================================
                 caminho_log_ewf = os.path.splitext(caminho_imagem)[0] + ".ewf.log"
-                if os.path.exists(caminho_log_ewf):
-                    # Guarda o SHA-256 da coleta para usar na verificação
-                    sha256_coleta = None
-
+                caminho_log_ewf_io = obter_caminho_io_windows(caminho_log_ewf)
+                # Guarda o SHA-256 da coleta para usar na verificação (inicializado fora do if para evitar UnboundLocalError)
+                sha256_coleta = None
+                if os.path.exists(caminho_log_ewf_io):
                     try:
-                        with open(caminho_log_ewf, "r", encoding="utf-8", errors="ignore") as f_log_ewf:
+                        with open(caminho_log_ewf_io, "r", encoding="utf-8", errors="ignore") as f_log_ewf:
                             conteudo_ewf = f_log_ewf.read()
 
                             matches = re.finditer(r'(MD5|SHA1|SHA256)\s+hash calculated over data:\s+([a-fA-F0-9]+)',
@@ -2483,7 +2483,8 @@ class JanelaHashes(UiClassicaMixin, UiModernaMixin, QWidget):
                             linhas_log_auditoria.append(erro_msg)
 
                     # 3. HASH DO ARQUIVO DE LOG DE AUDITORIA (.ewf.log) NO FINAL
-                    if os.path.exists(arquivo_log):
+                    arquivo_log_io = obter_caminho_io_windows(arquivo_log)
+                    if os.path.exists(arquivo_log_io):
                         nome_log = os.path.basename(arquivo_log)
                         msg_hash_log = f"\n📄 Hashes do Arquivo Físico ({nome_log}):"
                         self.texto_saida.append(msg_hash_log)

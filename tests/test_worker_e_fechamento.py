@@ -372,5 +372,61 @@ class TestEscapeHtmlTelaRelatorio(unittest.TestCase):
             editor.deleteLater()
 
 
+class TestPosAquisicaoE01(unittest.TestCase):
+    """Valida resiliência da pós-aquisição E01 em JanelaHashes._iniciar_raw_hash_elevado."""
+
+    def test_pos_aquisicao_e01_sem_ewf_log_nao_gera_unbound_local_error_e_conclui_hashes(self):
+        """Simula aquisição E01 cujo .ewf.log está ausente e garante conclusão sem UnboundLocalError em sha256_coleta."""
+        from pathlib import Path
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            pasta = Path(tmp)
+            arq_e01 = pasta / "imagem_forense_1234.E01"
+            arq_e01.write_bytes(b"DADOS_E01_TESTE")
+            arq_audit = pasta / "imagem_forense_1234_auditoria.txt"
+
+            fake = MagicMock()
+            fake.texto_referencia.toPlainText.return_value = ""
+            fake._verificar_pre_extracao_custodia.return_value = ""
+            chk_sha256 = MagicMock()
+            chk_sha256.isChecked.return_value = True
+            fake.chk_hashes = {"SHA-256": chk_sha256}
+            fake._raw_metodo_escolhido = "Aquisição E01"
+            fake._caminho_audit_log = str(arq_audit)
+            mensagens = []
+            fake.texto_saida.append.side_effect = mensagens.append
+            fake.obter_metadados_e_hashes.return_value = {
+                "sucesso": True,
+                "hashes": {"SHA-256": "BB" * 32},
+            }
+
+            with (
+                patch("extrator.ui.janela_principal.try_acquire_raw_device_lock", return_value=(["lock"], "locked")),
+                patch("extrator.ui.janela_principal.release_raw_device_lock"),
+                patch("extrator.ui.janela_principal.executar_aquisicao_e01_ewf", return_value=True),
+                patch("extrator.ui.janela_principal.verificar_integridade_automatica") as mock_verify,
+                patch("extrator.ui.janela_principal.QApplication.processEvents"),
+            ):
+                JanelaHashes._iniciar_raw_hash_elevado(
+                    fake,
+                    r"\\.\PhysicalDrive9",
+                    caminho_imagem=str(arq_e01),
+                    metadados_e01={"fazer_validacao": True},
+                )
+
+            saida = "\n".join(mensagens)
+            self.assertNotIn("ERRO NA AQUISIÇÃO E01", saida)
+            self.assertNotIn("UnboundLocalError", saida)
+            self.assertIn("BB" * 32, saida)
+            mock_verify.assert_not_called()
+            fake.obter_metadados_e_hashes.assert_called_once_with(
+                str(arq_e01), ["SHA-256"], extrair_metadados=False
+            )
+            fake.lbl_progresso_total.setText.assert_any_call("Progresso RAW - Concluído!")
+            self.assertTrue(arq_audit.is_file())
+            self.assertIn("BB" * 32, arq_audit.read_text(encoding="utf-8"))
+
+
 if __name__ == "__main__":
     unittest.main()
