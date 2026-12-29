@@ -5,12 +5,14 @@ import hashlib
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 import zipfile
 
 import tests  # noqa: F401 - garante src/ em sys.path
 from extrator.validacao.custodia import (
     ValidadorCustodia,
     _reunir_hashes_quebrados_pdf,
+    extrair_texto_arquivo_referencia,
 )
 from extrator.validacao.nfe import (
     extrair_dados_nfe,
@@ -109,6 +111,16 @@ class TestValidadorCustodia(unittest.TestCase):
         # SHA-1 (40) + SHA-256 (64) = 104 (não é tamanho válido) -> permanecem separados
         self.assertIn(f"{sha1}\n{sha256}", curado)
 
+    def test_extrair_texto_pdf_sem_pypdf_retorna_aviso_amigavel(self):
+        """Garante retorno de aviso claro em vez de TypeError quando pypdf está ausente ao ler PDF de custódia."""
+        with (
+            patch("extrator.validacao.custodia.HAS_PYPDF", False),
+            patch("extrator.validacao.custodia.PdfReader", None),
+        ):
+            aviso = extrair_texto_arquivo_referencia("laudo_referencia.pdf")
+        self.assertIn("BIBLIOTECA AUSENTE", aviso)
+        self.assertIn("pypdf", aviso)
+
 
 class TestValidacaoNfe(unittest.TestCase):
     """Valida CNPJ, dígito verificador Módulo 11 de chaves SEFAZ e extração de NF-e em TXT, XLSX e DOCX."""
@@ -130,8 +142,12 @@ class TestValidacaoNfe(unittest.TestCase):
         dv_errado = "0" if chave_ok[-1] != "0" else "1"
         self.assertFalse(validar_chave_nfe(chave_ok[:-1] + dv_errado))
 
-        # UF inválida (99), mês inválido (13), modelo inválido (99), CNPJ inválido
+        # UF inválida (99 e códigos inexistentes dentro da faixa 11..53 como 18, 20, 30, 40)
         self.assertFalse(validar_chave_nfe(_gerar_chave_nfe_valida(uf="99")))
+        for uf_inexistente in ("18", "19", "20", "30", "34", "36", "40", "49"):
+            with self.subTest(uf=uf_inexistente):
+                self.assertFalse(validar_chave_nfe(_gerar_chave_nfe_valida(uf=uf_inexistente)))
+        # Mês inválido (13), modelo inválido (99), CNPJ inválido
         self.assertFalse(validar_chave_nfe(_gerar_chave_nfe_valida(aamm="2613")))
         self.assertFalse(validar_chave_nfe(_gerar_chave_nfe_valida(modelo="99")))
         self.assertFalse(validar_chave_nfe(_gerar_chave_nfe_valida(cnpj="11222333000182")))

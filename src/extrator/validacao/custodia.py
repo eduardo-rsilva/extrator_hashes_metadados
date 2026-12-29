@@ -5,7 +5,7 @@ import zipfile
 import xml.etree.ElementTree as ET
 
 from ..caminhos import obter_caminho_io_windows
-from ..forense.bibliotecas import PdfReader
+from ..forense.bibliotecas import HAS_PYPDF, PdfReader
 
 
 def _reunir_hashes_quebrados_pdf(texto: str) -> str:
@@ -48,6 +48,12 @@ def extrair_texto_arquivo_referencia(caminho: str) -> str:
 
     # 1. LEITURA DE PDF
     if extensao == 'pdf':
+        if not HAS_PYPDF or PdfReader is None:
+            return (
+                "⚠️ [BIBLIOTECA AUSENTE]\n"
+                "A biblioteca 'pypdf' não está disponível neste ambiente para ler arquivos PDF.\n\n"
+                "Por favor, copie e cole os hashes do documento manualmente aqui."
+            )
         reader = PdfReader(caminho_io)
         for page in reader.pages:
             texto_pagina = page.extract_text()

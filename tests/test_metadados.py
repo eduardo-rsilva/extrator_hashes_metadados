@@ -229,5 +229,101 @@ class TestFechamentoHandlesMetadados(unittest.TestCase):
             fake_cap.release.assert_called_once()
 
 
+class TestResilienciaParsersMetadados(unittest.TestCase):
+    """Valida resiliência dos parsers de imagem/vídeo contra valores atípicos de DPI, duração zero e canais compostos."""
+
+    def test_exiftool_dpi_float_ou_undef_nao_aborta_extracao_de_gps_e_camera(self):
+        """Garante que DPI em string float ('72.0') ou 'undef' não gera ValueError nem descarta GPS e câmera."""
+        with tempfile.TemporaryDirectory() as tmp:
+            arq = Path(tmp) / "foto.jpg"
+            arq.write_bytes(b"\xff\xd8\xff\xe0" + b"\x00" * 16)
+
+            for dpi_x, dpi_y, esperado_dpi in (
+                ("72.0", "72.0", "DPI: 72x72"),
+                ("undef", "undef", "DPI: Não especificado (Padrão: 96x96)"),
+            ):
+                with self.subTest(dpi_x=dpi_x):
+                    meta_fake = {
+                        "File:ImageWidth": 1920,
+                        "File:ImageHeight": 1080,
+                        "File:FileType": "JPEG",
+                        "EXIF:XResolution": dpi_x,
+                        "EXIF:YResolution": dpi_y,
+                        "IFD0:Make": "Canon",
+                        "IFD0:Model": "EOS R6",
+                        "Composite:GPSLatitude": "-23.550520",
+                        "Composite:GPSLongitude": "-46.633308",
+                    }
+                    with (
+                        patch("extrator.forense.metadados.obter_caminho_exiftool", return_value="exiftool.exe"),
+                        patch("extrator.forense.metadados._executar_exiftool", return_value=meta_fake),
+                    ):
+                        extras, _, _ = obter_metadados_avancados(
+                            str(arq),
+                            extrair_raw=False,
+                            mime_pre_calculado="image/jpeg",
+                        )
+
+                    relatorio = "\n".join(extras)
+                    self.assertIn(esperado_dpi, relatorio)
+                    self.assertIn("Canon EOS R6", relatorio)
+                    self.assertIn("-23.550520, -46.633308", relatorio)
+
+    def test_mediainfo_duracao_zero_e_canais_compostos_nao_quebram_leitura_de_video(self):
+        """Simula duration='0' (string truthy) e channels='6 / 2' no MediaInfo sem ZeroDivisionError ou ValueError."""
+        with tempfile.TemporaryDirectory() as tmp:
+            arq = Path(tmp) / "video.mp4"
+            arq.write_bytes(b"\x00" * 32)
+
+            video_track = MagicMock(
+                track_type="Video",
+                width=1280,
+                height=720,
+                display_aspect_ratio="16:9",
+                pixel_aspect_ratio="1.0",
+                stored_width=1280,
+                stored_height=720,
+                frame_rate="30.000",
+                frame_rate_nominal=None,
+                minimum_frame_rate=None,
+                maximum_frame_rate=None,
+                frame_count="120",
+                duration="0",
+                format="AVC",
+                color_space=None,
+                chroma_subsampling=None,
+                scan_type=None,
+                track_id=1,
+            )
+            audio_track = MagicMock(
+                track_type="Audio",
+                format="AC-3",
+                channels="6 / 2",
+                sampling_rate=48000,
+                bit_rate=384000,
+                track_id=2,
+            )
+            fake_media_info = MagicMock(tracks=[video_track, audio_track])
+            fake_mi_cls = MagicMock()
+            fake_mi_cls.parse.return_value = fake_media_info
+
+            with (
+                patch("extrator.forense.metadados.HAS_PYMEDIAINFO", True),
+                patch("extrator.forense.metadados.MediaInfo", fake_mi_cls),
+                patch("extrator.forense.metadados.obter_caminho_exiftool", return_value=None),
+            ):
+                extras, _, _ = obter_metadados_avancados(
+                    str(arq),
+                    extrair_raw=False,
+                    mime_pre_calculado="video/mp4",
+                )
+
+            relatorio = "\n".join(extras)
+            self.assertNotIn("Erro ao processar estrutura do vídeo com MediaInfo", relatorio)
+            self.assertIn("Formato do Codec de Vídeo: AVC", relatorio)
+            self.assertIn("Canais de Áudio: 6 / 2 canais", relatorio)
+            self.assertIn("Sample Rate: 48000Hz", relatorio)
+
+
 if __name__ == "__main__":
     unittest.main()

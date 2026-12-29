@@ -390,8 +390,16 @@ def obter_metadados_avancados(caminho_arquivo, extrair_raw=False, mime_pre_calcu
 
                     dpi_x = meta.get('EXIF:XResolution') or meta.get('IFD0:XResolution')
                     dpi_y = meta.get('EXIF:YResolution') or meta.get('IFD0:YResolution')
-                    if dpi_x and dpi_y:
-                        metadados_extras.append(f"DPI: {int(dpi_x)}x{int(dpi_y)}")
+                    if dpi_x is not None and dpi_y is not None:
+                        try:
+                            dpi_x_int = int(round(float(dpi_x)))
+                            dpi_y_int = int(round(float(dpi_y)))
+                            metadados_extras.append(f"DPI: {dpi_x_int}x{dpi_y_int}")
+                        except (ValueError, TypeError):
+                            if str(dpi_x).strip().lower() in ("undef", "none", "") or str(dpi_y).strip().lower() in ("undef", "none", ""):
+                                metadados_extras.append("DPI: Não especificado (Padrão: 96x96)")
+                            else:
+                                metadados_extras.append(f"DPI: {dpi_x}x{dpi_y}")
                     else:
                         metadados_extras.append("DPI: Não especificado (Padrão: 96x96)")
 
@@ -570,17 +578,24 @@ def obter_metadados_avancados(caminho_arquivo, extrair_raw=False, mime_pre_calcu
                         metadados_extras.append(f"Total de Frames: {total_frames}")
 
                     duracao_ms = video_track.duration
-                    if duracao_ms:
-                        duracao_segundos = float(duracao_ms) / 1000
-                        mins, secs = divmod(duracao_segundos, 60)
-                        horas, mins = divmod(mins, 60)
-                        milisegundos = int(round((duracao_segundos - int(duracao_segundos)) * 1000))
-                        metadados_extras.append(
-                            f"Duração Extraída (MediaInfo): {int(horas):02d}h{int(mins):02d}min{int(secs):02d},{milisegundos:03d}s")
+                    if duracao_ms is not None and str(duracao_ms).strip() != "":
+                        try:
+                            duracao_segundos = float(duracao_ms) / 1000
+                        except (ValueError, TypeError):
+                            duracao_segundos = 0.0
+                        if duracao_segundos > 0:
+                            mins, secs = divmod(duracao_segundos, 60)
+                            horas, mins = divmod(mins, 60)
+                            milisegundos = int(round((duracao_segundos - int(duracao_segundos)) * 1000))
+                            metadados_extras.append(
+                                f"Duração Extraída (MediaInfo): {int(horas):02d}h{int(mins):02d}min{int(secs):02d},{milisegundos:03d}s")
 
-                        if total_frames:
-                            fps_medio_real = int(total_frames) / duracao_segundos
-                            metadados_extras.append(f"FPS Calculado (Frames/Duração): {fps_medio_real:.3f}")
+                            if total_frames:
+                                try:
+                                    fps_medio_real = int(total_frames) / duracao_segundos
+                                    metadados_extras.append(f"FPS Calculado (Frames/Duração): {fps_medio_real:.3f}")
+                                except (ValueError, TypeError, ZeroDivisionError):
+                                    pass
 
                     if video_track.format:
                         metadados_extras.append(f"Formato do Codec de Vídeo: {video_track.format}")
@@ -625,8 +640,11 @@ def obter_metadados_avancados(caminho_arquivo, extrair_raw=False, mime_pre_calcu
                     if audio_track.format:
                         metadados_extras.append(f"Codec de Áudio (MediaInfo): {audio_track.format}")
                     if audio_track.channels:
-                        canais = "Mono" if int(audio_track.channels) == 1 else "Estéreo" if int(
-                            audio_track.channels) == 2 else f"{audio_track.channels} canais"
+                        try:
+                            qtd_canais = int(audio_track.channels)
+                            canais = "Mono" if qtd_canais == 1 else "Estéreo" if qtd_canais == 2 else f"{qtd_canais} canais"
+                        except (ValueError, TypeError):
+                            canais = f"{audio_track.channels} canais"
                         metadados_extras.append(f"Canais de Áudio: {canais}")
                     if audio_track.sampling_rate:
                         metadados_extras.append(f"Sample Rate: {audio_track.sampling_rate}Hz")

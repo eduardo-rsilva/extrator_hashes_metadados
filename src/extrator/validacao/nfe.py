@@ -4,6 +4,7 @@ import zipfile
 import xml.etree.ElementTree as ET
 
 from ..caminhos import obter_caminho_io_windows
+from ..constantes import MAPA_MODELO, MAPA_UF
 from ..forense.bibliotecas import HAS_PYPDF, PdfReader
 
 
@@ -147,17 +148,15 @@ def validar_chave_nfe(chave_completa: str) -> bool:
     if not chave_completa or len(chave_completa) != 44 or not chave_completa.isdigit():
         return False
 
-    # Validação estrutural de campos fixos da SEFAZ
-    uf = int(chave_completa[0:2])
-    if uf < 11 or uf > 53:
+    # Validação estrutural de campos fixos da SEFAZ usando tabelas oficiais centralizadas
+    if chave_completa[0:2] not in MAPA_UF:
         return False
 
     mes = int(chave_completa[4:6])
     if mes < 1 or mes > 12:
         return False
 
-    modelos_validos = {"55", "57", "58", "59", "65", "67"}
-    if chave_completa[20:22] not in modelos_validos:
+    if chave_completa[20:22] not in MAPA_MODELO:
         return False
 
     soma = 0
