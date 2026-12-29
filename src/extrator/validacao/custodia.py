@@ -8,34 +8,59 @@ from ..caminhos import obter_caminho_io_windows
 from ..forense.bibliotecas import HAS_PYPDF, PdfReader
 
 
+_TAMANHOS_HASH_VALIDOS = frozenset({32, 40, 64, 96, 128})
+_ROTULO_ALGO_POR_TAMANHO = {
+    64: re.compile(r'sha[\s\-_]?256', re.IGNORECASE),
+    96: re.compile(r'sha[\s\-_]?384', re.IGNORECASE),
+    128: re.compile(r'sha[\s\-_]?512', re.IGNORECASE),
+}
+_REGEX_PAR_HEX_QUEBRA_LINHA = re.compile(
+    r'(?<![a-fA-F0-9])([a-fA-F0-9]{10,})[ \t]*[\r\n]+[ \t]*([a-fA-F0-9]{10,})(?![a-fA-F0-9])'
+)
+
+
 def _reunir_hashes_quebrados_pdf(texto: str) -> str:
+    """Reúne hashes partidos por quebra de linha (ex.: extração de PDF) sem fundir hashes completos consecutivos."""
     # 1. Limpa caracteres invisíveis que o extrator de PDF injeta secretamente
     texto = re.sub(r'[\u200b\u200e\u200f\x00]', '', texto)
 
     pos = 0
     while True:
-        # Varre o documento procurando estritamente por PARES de hexadecimais contíguos
-        # a partir do ponteiro de posição atual 'pos'
-        match = re.search(r'([a-fA-F0-9]{10,})[\s\n\r]+([a-fA-F0-9]{10,})', texto[pos:])
+        # Procura exclusivamente pares de tokens hexadecimais separados por quebra de linha real
+        # (jamais funde hashes separados por espaço/tab na mesma linha).
+        match = _REGEX_PAR_HEX_QUEBRA_LINHA.search(texto, pos)
         if not match:
             break
 
         p1 = match.group(1)
         p2 = match.group(2)
         combinado = p1 + p2
+        tam_comb = len(combinado)
+        start_idx = match.start()
 
-        # Se a soma dos dois pedaços resultar em um tamanho criptográfico padrão válido
-        if len(combinado) in {32, 40, 64, 96, 128}:
-            start_idx = pos + match.start()
-            end_idx = pos + match.end()
-            # Funde o hash quebrado eliminando a quebra de linha interna
+        deve_fundir = False
+        if tam_comb in _TAMANHOS_HASH_VALIDOS:
+            ambos_completos = (len(p1) in _TAMANHOS_HASH_VALIDOS) and (len(p2) in _TAMANHOS_HASH_VALIDOS)
+            if not ambos_completos:
+                # Pelo menos um fragmento não é hash completo (ex.: 48+16, 40+24, 70+58) -> quebra real
+                deve_fundir = True
+            else:
+                # Ambos têm tamanho de hash completo (ex.: 32+32, 64+64, 32+64).
+                # Só funde se o prefixo da linha de p1 declarar explicitamente o algoritmo maior
+                # (ex.: "SHA-256: <32 chars>\n<32 chars>" ou "SHA-512: <64 chars>\n<64 chars>").
+                inicio_linha = texto.rfind('\n', 0, start_idx) + 1
+                prefixo_linha = texto[inicio_linha:start_idx]
+                padrao_rotulo = _ROTULO_ALGO_POR_TAMANHO.get(tam_comb)
+                if padrao_rotulo is not None and padrao_rotulo.search(prefixo_linha):
+                    deve_fundir = True
+
+        if deve_fundir:
+            end_idx = match.end()
             texto = texto[:start_idx] + combinado + texto[end_idx:]
-            # Reseta o ponteiro para o início para garantir que quebras múltiplas encadeadas se resolvam
             pos = 0
         else:
-            # Caso o par encontrado não seja um hash partido (ex: um SHA-1 legítimo seguido de um SHA-256),
-            # movemos o ponteiro para frente ignorando o primeiro elemento para evitar loops infinitos.
-            pos += match.start() + len(p1)
+            # Avança após p1 para permitir avaliar p2 em relação ao próximo token sem loop infinito
+            pos = start_idx + len(p1)
 
     return texto
 

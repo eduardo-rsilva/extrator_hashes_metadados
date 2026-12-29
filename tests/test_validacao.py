@@ -111,6 +111,47 @@ class TestValidadorCustodia(unittest.TestCase):
         # SHA-1 (40) + SHA-256 (64) = 104 (não é tamanho válido) -> permanecem separados
         self.assertIn(f"{sha1}\n{sha256}", curado)
 
+    def test_nao_funde_hashes_validos_consecutivos_em_linhas_ou_colunas(self):
+        """Impede fusão destrutiva de MD5+MD5, SHA-256+SHA-256, MD5+SHA-256 e 4 MD5s consecutivos, preservando quebras reais."""
+        md5_1 = hashlib.md5(b"arq1").hexdigest().upper()
+        md5_2 = hashlib.md5(b"arq2").hexdigest().upper()
+        md5_3 = hashlib.md5(b"arq3").hexdigest().upper()
+        md5_4 = hashlib.md5(b"arq4").hexdigest().upper()
+        sha256_1 = hashlib.sha256(b"arq1").hexdigest().upper()
+        sha256_2 = hashlib.sha256(b"arq2").hexdigest().upper()
+        sha512_quebrado = hashlib.sha512(b"quebrado assimetrico").hexdigest().upper()
+
+        # 1) Lista pura com 4 MD5 consecutivos (ex.: coluna de XLSX) não deve colapsar em SHA-256/SHA-512
+        val_md5s = ValidadorCustodia(f"{md5_1}\n{md5_2}\n{md5_3}\n{md5_4}\n")
+        self.assertEqual(len(val_md5s.blocos), 4)
+        for idx, h in enumerate((md5_1, md5_2, md5_3, md5_4), start=1):
+            status, _ = val_md5s.validar(f"a{idx}.bin", {"MD5": h})
+            self.assertEqual(status, 1)
+
+        # 2) Dois SHA-256 consecutivos não devem fundir em um SHA-512 falso
+        val_sha256s = ValidadorCustodia(f"{sha256_1}\n{sha256_2}\n")
+        self.assertEqual(len(val_sha256s.blocos), 2)
+        self.assertEqual(val_sha256s.validar("a1.bin", {"SHA-256": sha256_1})[0], 1)
+        self.assertEqual(val_sha256s.validar("a2.bin", {"SHA-256": sha256_2})[0], 1)
+
+        # 3) MD5 + SHA-256 na mesma linha (espaço/tab) e em linhas seguidas não devem fundir em SHA-384
+        for sep in (" ", "\t", "\n"):
+            with self.subTest(separador=repr(sep)):
+                val_par = ValidadorCustodia(f"{md5_1}{sep}{sha256_1}\n")
+                self.assertEqual(len(val_par.blocos), 1)
+                self.assertEqual(val_par.validar("a1.bin", {"MD5": md5_1, "SHA-256": sha256_1})[0], 1)
+
+        # 4) Quebra real assimétrica sem rótulo (48+16 e 70+58) continua sendo reunida corretamente
+        texto_quebras_reais = (
+            f"{sha256_1[:48]}\n{sha256_1[48:]}\n"
+            f"{sha512_quebrado[:70]}\r\n{sha512_quebrado[70:]}\n"
+        )
+        val_quebrado = ValidadorCustodia(texto_quebras_reais)
+        self.assertEqual(
+            val_quebrado.validar("a1.bin", {"SHA-256": sha256_1, "SHA-512": sha512_quebrado})[0],
+            1,
+        )
+
     def test_extrair_texto_pdf_sem_pypdf_retorna_aviso_amigavel(self):
         """Garante retorno de aviso claro em vez de TypeError quando pypdf está ausente ao ler PDF de custódia."""
         with (

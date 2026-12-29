@@ -121,7 +121,7 @@ from ..forense.sistema_windows import (
     obter_info_volume,
     obter_serial_hardware,
 )
-from ..validacao.custodia import ValidadorCustodia
+from ..validacao.custodia import ValidadorCustodia, _reunir_hashes_quebrados_pdf
 from .dialogos import (
     DialogoMetadadosKML,
     JanelaNovidades,
@@ -553,7 +553,8 @@ class JanelaHashes(UiClassicaMixin, UiModernaMixin, QWidget):
         }
 
         algos_detectados = []
-        texto_limpo = re.sub(r'[\u200b\u200e\u200f\x00]', '', texto_custodia)
+        # Aplica a mesma cura de hashes partidos usada pelo ValidadorCustodia para consistência
+        texto_limpo = _reunir_hashes_quebrados_pdf(texto_custodia)
         for algo, padrao in padroes.items():
             if re.search(padrao, texto_limpo):
                 algos_detectados.append(algo)
