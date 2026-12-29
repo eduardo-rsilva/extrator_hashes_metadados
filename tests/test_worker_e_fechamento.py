@@ -219,5 +219,80 @@ class TestLimparTelaEstadoUi(unittest.TestCase):
         fake.container_progresso.hide.assert_called_once()
 
 
+class TestDialogosGpsEKml(unittest.TestCase):
+    """Valida escape HTML em nomes de arquivos na janela de GPS e deduplicação numérica no menu KML."""
+
+    def test_criar_janela_alerta_gps_escapa_html_no_nome_do_arquivo(self):
+        """Garante que caracteres '<', '>' e '&' no nome do arquivo aparecem literalmente no QTextBrowser de GPS."""
+        from PySide6.QtWidgets import QApplication, QTextBrowser
+        from extrator.ui.dialogos import criar_janela_alerta_gps
+
+        app = QApplication.instance() or QApplication([])
+        self.assertIsNotNone(app)
+
+        nome_especial = "Foto <1> & 2.jpg"
+        janela = criar_janela_alerta_gps(
+            None,
+            coordenadas_gps=[(nome_especial, -23.55052, -46.633308)],
+            tem_hash_forte=True,
+            estilo_janela="",
+            on_fechar=None,
+            on_abrir_menu_kml=lambda: None,
+        )
+        try:
+            self.assertFalse(janela.isModal())
+            navegador = janela.findChild(QTextBrowser)
+            self.assertIsNotNone(navegador)
+            self.assertIn(nome_especial, navegador.toPlainText())
+            self.assertIn("Foto &lt;1&gt; &amp; 2.jpg", navegador.toHtml())
+        finally:
+            janela.close()
+            janela.deleteLater()
+
+    def test_exibir_menu_exportacao_kml_deduplica_coordenadas_por_float(self):
+        """Confirma que o botão de polígono normaliza string/float e fica desabilitado com menos de 3 pontos reais."""
+        from PySide6.QtWidgets import QApplication, QDialog, QPushButton
+        from extrator.ui.dialogos import exibir_menu_exportacao_kml
+
+        app = QApplication.instance() or QApplication([])
+        self.assertIsNotNone(app)
+
+        estados_poligono = []
+
+        def fake_exec(self_dialog):
+            for btn in self_dialog.findChildren(QPushButton):
+                if "Polígono" in btn.text():
+                    estados_poligono.append(btn.isEnabled())
+            return 0
+
+        # 3 registros, porém os dois primeiros representam a mesma coordenada (string vs float)
+        coords_2_distintas = [
+            ("a.jpg", "-23.550000", "-46.630000"),
+            ("b.jpg", -23.55, -46.63),
+            ("c.jpg", -23.56, -46.64),
+        ]
+        coords_3_distintas = coords_2_distintas + [("d.jpg", -23.57, -46.65)]
+
+        with patch.object(QDialog, "exec", new=fake_exec):
+            exibir_menu_exportacao_kml(
+                None,
+                coordenadas_gps=coords_2_distintas,
+                is_dark=False,
+                on_exportar_pontos=lambda: None,
+                on_exportar_poligono=lambda: None,
+                on_mostrar_instrucoes=lambda: None,
+            )
+            exibir_menu_exportacao_kml(
+                None,
+                coordenadas_gps=coords_3_distintas,
+                is_dark=False,
+                on_exportar_pontos=lambda: None,
+                on_exportar_poligono=lambda: None,
+                on_mostrar_instrucoes=lambda: None,
+            )
+
+        self.assertEqual(estados_poligono, [False, True])
+
+
 if __name__ == "__main__":
     unittest.main()

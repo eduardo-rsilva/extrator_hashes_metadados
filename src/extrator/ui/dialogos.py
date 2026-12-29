@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """Diálogos e janelas auxiliares da interface (Novidades, KML/E01, Sobre, Formatos, GPS e Custódia)."""
 
+import html
 import math
 import os
 import webbrowser
@@ -711,17 +712,6 @@ def criar_janela_alerta_gps(
 
     # Garante que seja não-bloqueante (NonModal)
     janela_gps.setModal(False)
-    janela_gps.resize(850, 600)
-
-    # --- ALTERAÇÃO: Define como janela independente com botões de minimizar/maximizar ---
-    janela_gps.setWindowFlags(
-        Qt.WindowType.Window |
-        Qt.WindowType.WindowMinMaxButtonsHint |
-        Qt.WindowType.WindowCloseButtonHint
-    )
-
-    # Garante que seja não-bloqueante (NonModal)
-    janela_gps.setModal(False)
 
     # Intercepta o evento de fechar a janela para mostrar o botão de reabertura
     def ao_fechar_gps(event):
@@ -767,7 +757,8 @@ def criar_janela_alerta_gps(
         lat_float = float(lat)
         lon_float = float(lon)
         link = f"https://www.google.com/maps/search/?api=1&query={lat_float:.6f},{lon_float:.6f}"
-        html_links += f"<li><b>{nome}</b>: <a href='{link}' style='color: #0056b3; text-decoration: none;'>Abrir Localização no Google Maps</a></li>"
+        nome_seguro = html.escape(str(nome))
+        html_links += f"<li><b>{nome_seguro}</b>: <a href='{link}' style='color: #0056b3; text-decoration: none;'>Abrir Localização no Google Maps</a></li>"
     html_links += "</ul>"
 
     texto_links.setHtml(html_links)
@@ -933,8 +924,8 @@ def exibir_menu_exportacao_kml(
     btn_kml_poligono.setStyleSheet(estilos["poligono"])
     btn_kml_poligono.clicked.connect(on_exportar_poligono)
 
-    # Lógica de desativação do polígono (considerando apenas coordenadas únicas)
-    coordenadas_unicas = set((lat, lon) for _, lat, lon in coordenadas_gps)
+    # Lógica de desativação do polígono (considerando apenas coordenadas numéricas únicas)
+    coordenadas_unicas = {(float(lat), float(lon)) for _, lat, lon in coordenadas_gps}
     if len(coordenadas_unicas) < 3:
         btn_kml_poligono.setEnabled(False)
         btn_kml_poligono.setToolTip("Necessário no mínimo 3 coordenadas distintas para desenhar um polígono.")
