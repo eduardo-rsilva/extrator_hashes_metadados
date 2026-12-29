@@ -336,7 +336,12 @@ def exibir_dialogo_sobre(
     layout_botoes_topo.addWidget(btn_verificar_atualizacao)
     layout_cabecalho.addLayout(layout_botoes_topo)
 
+    dialogo_ativo = [True]
+
     def tratar_resultado_manual(tem_atualizacao, mensagem):
+        if not dialogo_ativo[0]:
+            return
+
         # Restaura o botão caso a janela não tenha sido fechada
         try:
             btn_verificar_atualizacao.setText("🔄 Verificar Atualizações")
@@ -354,17 +359,7 @@ def exibir_dialogo_sobre(
         else:
             QMessageBox.information(dialog, "Verificação de Atualização", mensagem)
 
-    # Verifica se a flag já existe (ou seja, se a janela já foi aberta antes)
-    if parent is not None and hasattr(parent, '_sinal_manual_conectado'):
-        try:
-            # Só tenta desconectar a partir da segunda vez
-            sinal_atualizacao_manual.disconnect()
-        except Exception:
-            pass
-
     sinal_atualizacao_manual.connect(tratar_resultado_manual)
-    if parent is not None:
-        parent._sinal_manual_conectado = True  # Marca que já foi conectado pelo menos uma vez
     # ---------------------------------------------------------
 
     layout_principal.addLayout(layout_cabecalho)
@@ -638,7 +633,14 @@ def exibir_dialogo_sobre(
     layout_principal.addLayout(layout_botoes)
 
     dialog.setLayout(layout_principal)
-    dialog.exec()
+    try:
+        dialog.exec()
+    finally:
+        dialogo_ativo[0] = False
+        try:
+            sinal_atualizacao_manual.disconnect(tratar_resultado_manual)
+        except Exception:
+            pass
 
 
 def exibir_dialogo_formatos(parent, *, is_dark: bool) -> None:

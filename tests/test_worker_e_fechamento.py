@@ -125,5 +125,62 @@ class TestCloseEventProcessamentoAtivo(unittest.TestCase):
         event.accept.assert_called_once()
 
 
+class _FakeSignal:
+    def __init__(self):
+        self.slots = []
+
+    def connect(self, slot):
+        self.slots.append(slot)
+
+    def disconnect(self, slot=None):
+        if slot is None:
+            self.slots.clear()
+        else:
+            self.slots.remove(slot)
+
+    def emit(self, *args):
+        for slot in list(self.slots):
+            slot(*args)
+
+
+class TestDialogoSobreDesconexaoSinal(unittest.TestCase):
+    def test_desconecta_sinal_atualizacao_manual_ao_fechar_dialogo_sobre(self):
+        from PySide6.QtWidgets import QApplication, QDialog
+        from extrator.ui.dialogos import exibir_dialogo_sobre
+
+        app = QApplication.instance() or QApplication([])
+        self.assertIsNotNone(app)
+
+        sinal = _FakeSignal()
+        slots_durante_exec = []
+
+        def fake_exec(self_dialog):
+            # Enquanto o diálogo está aberto, o slot deve estar conectado
+            slots_durante_exec.extend(sinal.slots)
+            return 0
+
+        with (
+            patch.object(QDialog, "exec", new=fake_exec),
+            patch("extrator.ui.dialogos.QMessageBox.information") as mock_info,
+        ):
+            exibir_dialogo_sobre(
+                None,
+                is_dark=False,
+                hash_codigo_fonte="ABC123",
+                sinal_atualizacao_manual=sinal,
+                on_verificar_atualizacoes=lambda: None,
+                on_exportar_codigo=lambda: None,
+            )
+
+            self.assertEqual(len(slots_durante_exec), 1)
+            # Após fechar o diálogo, o slot foi desconectado
+            self.assertEqual(len(sinal.slots), 0)
+
+            # Emitir sinal tardio (e até chamar o slot capturado diretamente) não dispara QMessageBox nem erro
+            sinal.emit(False, "Timeout tardio")
+            slots_durante_exec[0](False, "Evento enfileirado tardio")
+            mock_info.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()
