@@ -276,6 +276,56 @@ class TestCaminhosLongosEUnicode(unittest.TestCase):
                 self.assertEqual(mod_caminhos.obter_caminho_ewfacquire(), arq_acq)
                 self.assertEqual(mod_caminhos.obter_caminho_ewfverify(), arq_ver)
 
+    def test_normalizar_caminho_exibicao_evita_syscall_e_expande_apenas_83(self):
+        """Valida que normalizar_caminho_exibicao evita GetLongPathNameW para nomes comuns e expande caminhos 8.3."""
+        from extrator import caminhos as mod_caminhos
+
+        with patch("extrator.caminhos.obter_caminho_longo", wraps=mod_caminhos.obter_caminho_longo) as mock_longo:
+            self.assertEqual(
+                mod_caminhos.normalizar_caminho_exibicao(r"\\?\C:\Pasta\Sub\~$planilha.xlsx"),
+                os.path.normpath(r"C:\Pasta\Sub\~$planilha.xlsx"),
+            )
+            self.assertEqual(
+                mod_caminhos.normalizar_caminho_exibicao(r"\\?\UNC\srv\share\arq.pdf", expandir_83=False),
+                os.path.normpath(r"\\srv\share\arq.pdf"),
+            )
+            mock_longo.assert_not_called()
+
+            if os.name == "nt":
+                mod_caminhos.normalizar_caminho_exibicao(r"C:\PROGRA~1\Pasta\arq.txt")
+                mock_longo.assert_called_once_with(r"C:\PROGRA~1\Pasta\arq.txt")
+
+    def test_coletar_e_processar_chama_obter_caminho_longo_apenas_na_raiz_do_lote(self):
+        """Confirma que coletar_e_processar expande a raiz uma única vez e não chama obter_caminho_longo por arquivo."""
+        from unittest.mock import MagicMock
+        from extrator import caminhos as mod_caminhos
+        from extrator.ui import janela_principal as mod_jp
+        from extrator.ui.janela_principal import JanelaHashes
+
+        with tempfile.TemporaryDirectory() as tmp:
+            sub = os.path.join(tmp, "Subpasta_Lote")
+            os.makedirs(sub, exist_ok=True)
+            for idx in range(6):
+                with open(os.path.join(sub, f"evidencia_{idx}.txt"), "w", encoding="utf-8") as f:
+                    f.write("dados")
+
+            fake = MagicMock()
+            fake.texto_referencia.toPlainText.return_value = ""
+
+            with patch.object(
+                mod_jp,
+                "obter_caminho_longo",
+                wraps=mod_caminhos.obter_caminho_longo,
+            ) as mock_longo:
+                JanelaHashes.coletar_e_processar(fake, [tmp], override_subdirs=True)
+
+            # Apenas 1 chamada para a raiz selecionada (zero chamadas por arquivo dentro do os.walk)
+            self.assertEqual(mock_longo.call_count, 1)
+            encontrados = fake.processar_arquivos.call_args.args[0]
+            self.assertEqual(len(encontrados), 6)
+            for arq in encontrados:
+                self.assertFalse(arq.startswith("\\\\?\\"))
+
 
 if __name__ == "__main__":
     unittest.main()

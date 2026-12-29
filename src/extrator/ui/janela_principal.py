@@ -79,6 +79,7 @@ from ..caminhos import (
     ICON_PATH,
     is_running_compiled,
     limpar_arquivos_temporarios as _limpar_arquivos_temporarios,
+    normalizar_caminho_exibicao,
     obter_caminho_ewfacquire,
     obter_caminho_exiftool,
     obter_caminho_io_windows,
@@ -3928,6 +3929,9 @@ class JanelaHashes(UiClassicaMixin, UiModernaMixin, QWidget):
                 erros_varredura.append(f"{caminho} — {exc.strerror or exc}")
                 continue
 
+            # Expande eventual formato 8.3 apenas uma vez por item raiz selecionado/arrastado
+            caminho = obter_caminho_longo(caminho)
+
             # 3. Usa o stat seguro para decidir se é arquivo ou pasta
             if stat.S_ISREG(st_caminho.st_mode):
                 arquivos_encontrados.append(caminho)
@@ -3936,9 +3940,11 @@ class JanelaHashes(UiClassicaMixin, UiModernaMixin, QWidget):
                     # Força prefixo estendido \\?\ desde a raiz para descer subárvores > 260 chars
                     raiz_walk = obter_caminho_io_windows(caminho, forcar_estendido=True)
                     for raiz, _, arquivos in os.walk(raiz_walk, onerror=_registrar_erro_walk):
+                        # os.walk já retorna os nomes longos reais do sistema de arquivos;
+                        # remove apenas o prefixo \\?\ uma vez por pasta (sem syscall por arquivo)
+                        raiz_exibicao = normalizar_caminho_exibicao(raiz, expandir_83=False)
                         for arquivo in arquivos:
-                            caminho_completo = obter_caminho_longo(os.path.join(raiz, arquivo))
-                            arquivos_encontrados.append(caminho_completo)
+                            arquivos_encontrados.append(os.path.join(raiz_exibicao, arquivo))
                 else:
                     try:
                         itens_dir = os.listdir(obter_caminho_io_windows(caminho))

@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 import ctypes
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -71,6 +72,26 @@ def _remover_prefixo_estendido_win(caminho: str) -> str:
     if caminho.startswith('\\\\?\\'):
         return caminho[4:]
     return caminho
+
+
+_RE_COMPONENTE_CURTO_83 = re.compile(r"~\d")
+
+
+def normalizar_caminho_exibicao(caminho: str, *, expandir_83: bool = True) -> str:
+    """Normaliza caminho para exibição limpa sem ``\\\\?\\``, evitando syscalls Win32 redundantes.
+
+    Quando ``expandir_83=True`` (padrão), só aciona ``obter_caminho_longo()`` (``GetLongPathNameW``)
+    se o caminho contiver indício de componente curto DOS 8.3 (``~<dígito>``). Quando
+    ``expandir_83=False`` (ex.: diretórios já retornados por ``os.walk`` a partir de uma raiz
+    expandida), executa apenas remoção do prefixo estendido e ``os.path.normpath`` em memória.
+    """
+    if not caminho:
+        return caminho
+
+    limpo = _remover_prefixo_estendido_win(caminho)
+    if os.name == 'nt' and expandir_83 and _RE_COMPONENTE_CURTO_83.search(limpo):
+        return obter_caminho_longo(limpo)
+    return os.path.normpath(limpo)
 
 
 def obter_caminho_io_windows(caminho: str, *, forcar_estendido: bool = False) -> str:

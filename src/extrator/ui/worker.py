@@ -16,7 +16,7 @@ from PySide6.QtCore import QThread, Signal
 
 from ..aquisicao.win32_raw import DRIVE_CDROM, get_drive_type
 from ..atualizacoes import executar_atualizacao_automatica
-from ..caminhos import obter_caminho_io_windows, obter_caminho_longo
+from ..caminhos import normalizar_caminho_exibicao, obter_caminho_io_windows
 from ..constantes import MAPA_MODELO_DETALHADO, MAPA_UF
 from ..forense.bibliotecas import obter_motor_magic
 from ..forense.hashing import detectar_arquivo_vazio
@@ -292,8 +292,8 @@ class WorkerExtracao(QThread):
         return validar_cnpj(cnpj)
 
     def run(self):
-        # Isso garante que a interface, o log, as coordenadas e os duplicados fiquem com o nome bonito
-        self.lista_arquivos = [obter_caminho_longo(arq) for arq in self.lista_arquivos]
+        # Garante exibição limpa sem prefixo \\?\ e só consulta GetLongPathNameW se houver indício de 8.3
+        self.lista_arquivos = [normalizar_caminho_exibicao(arq) for arq in self.lista_arquivos]
 
         total_arquivos = len(self.lista_arquivos)
         validador = None
