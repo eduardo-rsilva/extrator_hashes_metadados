@@ -1593,6 +1593,90 @@ class TestIntegracaoWorkerEFinalizarProcessamento(unittest.TestCase):
             fake_janela.mostrar_alerta_gps.assert_called_once()
             fake_janela.destravar_interface.assert_called_once()
 
+    @unittest.skipUnless(os.name == "nt", "Teste ponta a ponta com msvcrt.locking e libmagic reais no Windows")
+    def test_worker_ponta_a_ponta_real_sem_mocks_cobre_hashes_custodia_nfe_disfarce_e_lock_real(self):
+        """Executa WorkerExtracao.run() 100% real (libmagic, metadados, NF-e, custódia e lock real msvcrt) sem mocks."""
+        import hashlib
+        import msvcrt
+        from pathlib import Path
+        import tempfile
+        import zipfile
+        import zlib
+        from extrator.caminhos import BASE_DIR
+
+        if not (BASE_DIR / "magic" / "magic.mgc").is_file():
+            self.skipTest("src/magic/magic.mgc não encontrado no ambiente")
+
+        base_nfe = "35" + "2603" + "11222333000181" + "55" + "001" + "000012345" + "1" + "98765432"
+        soma_nfe = sum(int(d) * (2 + ((len(base_nfe) - 1 - i) % 8)) for i, d in enumerate(base_nfe))
+        resto_nfe = soma_nfe % 11
+        dv_nfe = 0 if resto_nfe in (0, 1) else 11 - resto_nfe
+        chave_nfe = base_nfe + str(dv_nfe)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            # 1) Arquivo TXT real com chave NF-e válida + cópia duplicada
+            arq_nfe = Path(tmp) / "nota_real.txt"
+            arq_nfe_dup = Path(tmp) / "nota_real_copia.txt"
+            conteudo_nfe = f"Documento fiscal de teste - Chave: {chave_nfe}\n".encode("utf-8")
+            arq_nfe.write_bytes(conteudo_nfe)
+            arq_nfe_dup.write_bytes(conteudo_nfe)
+
+            # 2) Arquivo DOCX real mascarado como .jpg (testa libmagic + inspeção profunda ZIP reais)
+            arq_disfarcado = Path(tmp) / "contrato_falso.jpg"
+            with zipfile.ZipFile(arq_disfarcado, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+                zf.writestr("word/document.xml", b"<w:document/>")
+
+            # 3) Arquivo fisicamente travado por outro handle via msvcrt.locking real
+            arq_travado = Path(tmp) / "em_uso.bin"
+            arq_travado.write_bytes(b"dados bloqueados pelo sistema operacional")
+
+            sha_nfe = hashlib.sha256(conteudo_nfe).hexdigest().upper()
+            crc_nfe = f"{zlib.crc32(conteudo_nfe) & 0xFFFFFFFF:08X}"
+
+            with open(arq_travado, "r+b") as handle_bloqueio:
+                msvcrt.locking(handle_bloqueio.fileno(), msvcrt.LK_NBLCK, 1)
+                try:
+                    worker = WorkerExtracao(
+                        lista_arquivos=[str(arq_nfe), str(arq_nfe_dup), str(arq_disfarcado), str(arq_travado)],
+                        info_drive=None,
+                        texto_custodia=f"Referência oficial: {sha_nfe}\n",
+                        veio_de_pdf=False,
+                        algos_selecionados=["CRC32", "SHA-256"],
+                        extrair_meta=True,
+                        extrair_raw=False,
+                        extrair_nfe=True,
+                    )
+                    linhas = []
+                    payloads = []
+                    worker.sig_texto_append.connect(linhas.append)
+                    worker.sig_conclusao.connect(payloads.append)
+                    worker.run()
+                finally:
+                    handle_bloqueio.seek(0)
+                    msvcrt.locking(handle_bloqueio.fileno(), msvcrt.LK_UNLCK, 1)
+
+            self.assertEqual(len(payloads), 1)
+            payload = payloads[0]
+            relatorio = "\n".join(linhas)
+
+            # Hashes reais calculados sem mocks
+            self.assertIn(f"SHA-256: {sha_nfe}", relatorio)
+            self.assertIn(f"CRC32: {crc_nfe}", relatorio)
+
+            # Custódia real: 2 cópias validadas + 1 contrato fora da referência
+            self.assertEqual(payload["qtd_validados"], 2)
+            self.assertEqual(payload["qtd_nao_validados"], 1)
+
+            # NF-e real detectada nos 2 arquivos de texto
+            chaves_encontradas = [nf["chave"] for nf in payload["notas_fiscais"]]
+            self.assertEqual(chaves_encontradas.count(chave_nfe), 2)
+
+            # Disfarce real ZIP -> DOCX identificado pelo libmagic nativo e propagado ao resumo
+            self.assertIn("JPG (Possível formato real: DOCX)", payload["contagem_extensoes_falsas"])
+
+            # Lock real do Windows capturado sem mock
+            self.assertIn("ARQUIVO EM USO", relatorio)
+
 
 if __name__ == "__main__":
     unittest.main()

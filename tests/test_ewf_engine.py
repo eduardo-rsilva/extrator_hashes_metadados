@@ -379,6 +379,28 @@ class TestEwfEngineSegmentosEDestino(unittest.TestCase):
             self.assertIn("CANCELADA OU INTERROMPIDA", str(ctx_abort.exception))
             self.assertEqual(list(pasta_temp.iterdir()), [])
 
+    @unittest.skipUnless(os.name == "nt", "Binários EWF são executáveis Windows")
+    def test_binarios_ewfacquire_e_ewfverify_reais_executam_sem_erro_de_dll(self):
+        """Executa ewfacquire.exe -V e ewfverify.exe -V reais em src/ewf/ confirmando carregamento das DLLs nativas."""
+        from extrator.caminhos import obter_caminho_ewfacquire, obter_caminho_ewfverify
+
+        caminho_acq = obter_caminho_ewfacquire()
+        caminho_ver = obter_caminho_ewfverify()
+        if not caminho_acq or not caminho_ver:
+            self.skipTest("Binários EWF não encontrados em src/ewf/")
+
+        for nome, exe in (("ewfacquire", caminho_acq), ("ewfverify", caminho_ver)):
+            with self.subTest(binario=nome):
+                res = subprocess.run(
+                    [exe, "-V"],
+                    capture_output=True,
+                    text=True,
+                    timeout=10,
+                    creationflags=0x08000000,
+                )
+                self.assertEqual(res.returncode, 0, f"{nome} falhou: {res.stderr}")
+                self.assertIn(nome, (res.stdout + res.stderr).lower())
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -400,5 +400,90 @@ class TestArquiteturaAdsEBibliotecas(unittest.TestCase):
             self.assertEqual(estimar_tamanho_dispositivo_sem_uac(r"\\.\PhysicalDrive99"), 0)
 
 
+class TestIntegracaoRealWindowsELibmagic(unittest.TestCase):
+    """Testes reais (sem mock) de PowerShell CIM sem WMIC, API Win32 de volume e libmagic nativo."""
+
+    @unittest.skipUnless(os.name == "nt", "Teste real específico de Windows")
+    def test_powershell_cim_real_lista_discos_e_hardware_de_c_sem_chamar_wmic(self):
+        """Executa PowerShell Get-CimInstance real bloqueando wmic (simulando Windows 11 24H2+) e valida retorno."""
+        from extrator.aquisicao.win32_raw import volume_to_physical_drives
+        from extrator.forense.sistema_windows import (
+            estimar_tamanho_dispositivo_sem_uac,
+            obter_info_hardware_por_letra,
+            obter_info_volume,
+        )
+
+        orig_run = subprocess.run
+
+        def run_sem_wmic(cmd, *args, **kwargs):
+            if cmd and str(cmd[0]).lower() == "wmic":
+                raise FileNotFoundError("wmic removido (simulação Windows 11 24H2+)")
+            return orig_run(cmd, *args, **kwargs)
+
+        with patch("extrator.forense.sistema_windows.subprocess.run", side_effect=run_sem_wmic):
+            discos = listar_discos_fisicos_windows()
+            hw_c = obter_info_hardware_por_letra("C:\\")
+
+        self.assertGreaterEqual(len(discos), 1)
+        self.assertTrue(all(d["device_id"].upper().startswith(r"\\.\PHYSICALDRIVE") for d in discos))
+        self.assertIsInstance(hw_c, dict)
+        self.assertTrue(hw_c.get("modelo_fabricante"))
+
+        info_vol = obter_info_volume("C:\\")
+        self.assertIsNotNone(info_vol)
+        self.assertEqual(info_vol["unidade"], "C:\\")
+        self.assertTrue(info_vol["sistema_arquivos"])
+
+        tam_vol_c = estimar_tamanho_dispositivo_sem_uac(r"\\.\C:")
+        self.assertGreater(tam_vol_c, 0)
+
+        discos_c = volume_to_physical_drives(r"\\.\C:")
+        self.assertGreaterEqual(len(discos_c), 1)
+        with patch("extrator.forense.sistema_windows.subprocess.run", side_effect=run_sem_wmic):
+            tam_pd_c = estimar_tamanho_dispositivo_sem_uac(f"\\\\.\\PhysicalDrive{discos_c[0]}")
+        self.assertGreater(tam_pd_c, 0)
+
+    @unittest.skipUnless(os.name == "nt", "Teste real de libmagic empacotado no Windows")
+    def test_libmagic_e_mimetypes_reais_identificam_assinaturas_e_disfarce_zip(self):
+        """Carrega magic.mgc e mime.types reais em src/magic/ e valida identificação binária sem mocks."""
+        from pathlib import Path
+        import tempfile
+        import zipfile
+        from extrator.caminhos import BASE_DIR
+        from extrator.forense import bibliotecas as mod_bib
+        from extrator.forense.metadados import obter_metadados_avancados
+
+        if not (BASE_DIR / "magic" / "magic.mgc").is_file():
+            self.skipTest("src/magic/magic.mgc não encontrado no ambiente")
+
+        mod_bib.inicializar_mimetypes(None)
+        motor = mod_bib.obter_motor_magic()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            arq_pdf = Path(tmp) / "doc.pdf"
+            arq_pdf.write_bytes(b"%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF\n")
+            self.assertEqual(motor.from_buffer(arq_pdf.read_bytes()), "application/pdf")
+
+            arq_falso = Path(tmp) / "planilha_disfarcada.jpg"
+            with zipfile.ZipFile(arq_falso, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+                zf.writestr("meta_inicial.txt", b"cabecalho")
+                zf.writestr("xl/workbook.xml", b"<workbook/>")
+
+            mime_real = motor.from_buffer(arq_falso.read_bytes()[:2048])
+            self.assertIn(
+                mime_real,
+                ("application/zip", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
+            )
+
+            extras, ext_falsa, _ = obter_metadados_avancados(
+                str(arq_falso),
+                extrair_raw=False,
+                mime_pre_calculado=mime_real,
+                cabecalho_hex_pre_calculado="50 4B 03 04",
+            )
+            self.assertEqual(ext_falsa, "XLSX")
+            self.assertIn("POSSÍVEL ADULTERAÇÃO DE EXTENSÃO DETECTADA", "\n".join(extras))
+
+
 if __name__ == "__main__":
     unittest.main()

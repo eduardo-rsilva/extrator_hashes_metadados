@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """Testes de utilitários de aquisição RAW e invariantes de arquitetura/DAG."""
 
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -374,6 +375,14 @@ class TestWriteBlockerRegistro(unittest.TestCase):
                 self.assertIn("StorageDevicePolicies", comando_ps)
                 self.assertIn(f"/v WriteProtect /t REG_DWORD /d {valor} /f", comando_ps)
                 self.assertIn("-Verb RunAs", comando_ps)
+
+    @unittest.skipUnless(os.name == "nt", "Leitura real do Registro só existe no Windows")
+    def test_verificar_status_wb_real_no_registro_windows_retorna_booleano(self):
+        """Consulta o Registro real do Windows em modo somente leitura via verificar_status_wb() sem mocks."""
+        from extrator.aquisicao.write_blocker import verificar_status_wb
+
+        status = verificar_status_wb()
+        self.assertIsInstance(status, bool)
 
 
 if __name__ == "__main__":
