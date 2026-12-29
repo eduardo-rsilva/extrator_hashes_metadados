@@ -156,6 +156,18 @@ def device_get_length_bytes(handle: int) -> int:
     return int(out.Length)
 
 
+def obter_tamanho_dispositivo_seguro(device_path: str) -> int:
+    """Abre o dispositivo RAW somente leitura, consulta o tamanho em bytes e garante CloseHandle mesmo em erro."""
+    try:
+        h_origem = open_device_readonly(device_path)
+        try:
+            return device_get_length_bytes(h_origem)
+        finally:
+            CloseHandle(h_origem)
+    except Exception:
+        return 0
+
+
 # noinspection PyTypeChecker
 def volume_to_physical_drives(volume_device: str) -> list[int]:
     h = open_device_readonly(volume_device)

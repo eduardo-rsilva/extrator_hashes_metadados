@@ -53,16 +53,14 @@ from ..aquisicao.ewf_engine import (
 )
 from ..aquisicao.raw_engine import run_raw_helper_elevated
 from ..aquisicao.win32_raw import (
-    CloseHandle,
     DRIVE_CDROM,
     DRIVE_FIXED,
     DRIVE_REMOTE,
     DRIVE_REMOVABLE,
-    device_get_length_bytes,
     drive_root_to_volume_device,
     get_drive_type,
     kernel32,
-    open_device_readonly,
+    obter_tamanho_dispositivo_seguro,
     release_raw_device_lock,
     try_acquire_raw_device_lock,
     volume_to_physical_drives,
@@ -2051,14 +2049,8 @@ class JanelaHashes(UiClassicaMixin, UiModernaMixin, QWidget):
             nome_da_imagem = f"imagem_forense_{info.get('serial') or 'raw'}"
 
             # ---> PREPARAÇÃO: CAPTURA DO TAMANHO DA ORIGEM PARA VALIDAÇÃO DE ESPAÇO <---
-            tamanho_origem_bytes = 0
-            try:
-                # Usa lógica nativa de baixo-nível que ignora partições e lê os limites físicos
-                h_origem = open_device_readonly(device_path)
-                tamanho_origem_bytes = device_get_length_bytes(h_origem)
-                CloseHandle(h_origem)
-            except Exception:
-                pass
+            # Usa lógica nativa de baixo-nível que ignora partições, lê os limites físicos e garante CloseHandle
+            tamanho_origem_bytes = obter_tamanho_dispositivo_seguro(device_path)
 
             while True:
                 # noinspection PyTypeChecker

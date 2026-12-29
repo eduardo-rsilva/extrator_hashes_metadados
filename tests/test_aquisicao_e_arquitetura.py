@@ -129,6 +129,36 @@ class TestAquisicaoUtilitarios(unittest.TestCase):
 
         mock_close.assert_called_once_with(fake_handle)
 
+    def test_obter_tamanho_dispositivo_seguro_fecha_handle_quando_device_get_length_falha(self):
+        """Garante CloseHandle mesmo se device_get_length_bytes lançar exceção, e retorno 0 em erro de abertura."""
+        from extrator.aquisicao.win32_raw import obter_tamanho_dispositivo_seguro
+
+        # 1) Falha em device_get_length_bytes: handle DEVE ser fechado e retorno deve ser 0
+        with (
+            patch("extrator.aquisicao.win32_raw.open_device_readonly", return_value=789),
+            patch("extrator.aquisicao.win32_raw.device_get_length_bytes", side_effect=RuntimeError("dispositivo não pronto")),
+            patch("extrator.aquisicao.win32_raw.CloseHandle") as mock_close,
+        ):
+            self.assertEqual(obter_tamanho_dispositivo_seguro(r"\\.\PhysicalDrive9"), 0)
+            mock_close.assert_called_once_with(789)
+
+        # 2) Sucesso: retorna tamanho e fecha handle
+        with (
+            patch("extrator.aquisicao.win32_raw.open_device_readonly", return_value=790),
+            patch("extrator.aquisicao.win32_raw.device_get_length_bytes", return_value=4096),
+            patch("extrator.aquisicao.win32_raw.CloseHandle") as mock_close,
+        ):
+            self.assertEqual(obter_tamanho_dispositivo_seguro(r"\\.\PhysicalDrive9"), 4096)
+            mock_close.assert_called_once_with(790)
+
+        # 3) Falha ao abrir dispositivo: não chama CloseHandle e retorna 0
+        with (
+            patch("extrator.aquisicao.win32_raw.open_device_readonly", side_effect=RuntimeError("acesso negado")),
+            patch("extrator.aquisicao.win32_raw.CloseHandle") as mock_close,
+        ):
+            self.assertEqual(obter_tamanho_dispositivo_seguro(r"\\.\PhysicalDrive9"), 0)
+            mock_close.assert_not_called()
+
 
 class TestArquiteturaEDag(unittest.TestCase):
     """Valida regras de arquitetura em camadas (DAG) e ausência de acoplamento indevido com a GUI."""
