@@ -553,27 +553,33 @@ class TestDialogosGpsEKml(unittest.TestCase):
 
 
 class TestEscapeHtmlTelaRelatorio(unittest.TestCase):
-    """Valida escape de '&', '<', '>' e quebras de linha ao renderizar texto puro no QTextEdit."""
+    """Valida inserção literal de texto puro no QTextEdit sem interpretação HTML nem vazamento de entidades."""
 
-    def test_escapar_texto_para_html_tela_preserva_entidades_e_tags_literais_no_qtextedit(self):
-        """Confirma que '&copy;', '<tag>' e '&' aparecem literalmente no QTextEdit sem virar entidades HTML."""
+    def test_anexar_texto_plano_tela_preserva_setas_entidades_tags_e_espacos_sem_vazar_html(self):
+        """Confirma que '->', '&', '<', '>', '&copy;', '<b>' e indentação aparecem literalmente no QTextEdit."""
         from PySide6.QtWidgets import QApplication, QTextEdit
-        from extrator.ui.ui_classica import escapar_texto_para_html_tela
+        from extrator.ui.ui_classica import anexar_texto_plano_tela
 
         app = QApplication.instance() or QApplication([])
         self.assertIsNotNone(app)
 
-        texto_original = "Pasta A&copy; <1> & B\nLinha &lt;literal&gt;"
-        html_seguro = escapar_texto_para_html_tela(texto_original)
-        self.assertEqual(
-            html_seguro,
-            "Pasta A&amp;copy; &lt;1&gt; &amp; B<br>Linha &amp;lt;literal&amp;gt;",
-        )
+        linhas = [
+            "ERRO: Código OS: 433 -> Dispositivo Inexistente (NO_SUCH_DEVICE)",
+            "Arquivo: C:\\Users\\Joao & Maria\\doc.txt",
+            "Tempo total de processamento: < 1s",
+            "Pasta A&copy; <1> & B\n   ↳ Linha &lt;literal&gt;   com espaços",
+            "<b>negrito</b> & \"aspas\" 'simples'",
+        ]
 
         editor = QTextEdit()
         try:
-            editor.append(html_seguro)
-            self.assertEqual(editor.toPlainText(), texto_original)
+            for linha in linhas:
+                anexar_texto_plano_tela(editor, linha)
+
+            texto_tela = editor.toPlainText()
+            self.assertEqual(texto_tela, "\n".join(linhas))
+            self.assertNotIn("-&gt;", texto_tela)
+            self.assertNotIn("&amp; Maria", texto_tela)
         finally:
             editor.deleteLater()
 

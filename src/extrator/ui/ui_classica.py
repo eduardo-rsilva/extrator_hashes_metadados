@@ -2,6 +2,7 @@
 """Construção do layout do Visual Clássico e do contêiner móvel de resultados."""
 
 from PySide6.QtCore import QTimer, Qt
+from PySide6.QtGui import QTextBlockFormat, QTextCharFormat, QTextCursor
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -22,14 +23,30 @@ from .temas import ESTILO_BTN_CANCELAR_CLARO, ESTILO_BTN_TOGGLE_CUSTODIA_CLARO
 from .widgets_custodia import TextEditCustodia
 
 
-def escapar_texto_para_html_tela(texto: str) -> str:
-    """Escapa texto puro (&, <, > e quebras de linha) para exibição literal em QTextEdit."""
-    return (
-        texto.replace('&', '&amp;')
-        .replace('<', '&lt;')
-        .replace('>', '&gt;')
-        .replace('\n', '<br>')
-    )
+def anexar_texto_plano_tela(editor: QTextEdit, texto: str) -> None:
+    """Insere texto puro literalmente no final do QTextEdit, sem parsing HTML nem vazamento de entidades."""
+    texto_str = str(texto)
+    if not isinstance(editor, QTextEdit):
+        destino = getattr(editor, "_original_append", editor.append)
+        destino(texto_str)
+        return
+
+    sb = editor.verticalScrollBar()
+    estava_no_fim = sb is not None and sb.value() >= sb.maximum() - 4
+
+    cursor = editor.textCursor()
+    cursor.movePosition(QTextCursor.MoveOperation.End)
+    doc = editor.document()
+    documento_vazio = doc.isEmpty() and doc.blockCount() == 1 and doc.firstBlock().length() <= 1
+    if not documento_vazio:
+        cursor.insertBlock(QTextBlockFormat(), QTextCharFormat())
+    else:
+        cursor.setBlockFormat(QTextBlockFormat())
+        cursor.setCharFormat(QTextCharFormat())
+    cursor.insertText(texto_str)
+
+    if estava_no_fim:
+        sb.setValue(sb.maximum())
 
 
 class UiClassicaMixin:
@@ -401,10 +418,8 @@ class UiClassicaMixin:
 
             # 2. Joga para a interface gráfica só se não tiver estourado o limite (500.000 chars)
             if not self._limite_tela_atingido:
-                # Protege &, <, > e quebras de linha para não quebrar o HTML nem interpretar entidades no QTextEdit
-                texto_tela = escapar_texto_para_html_tela(texto)
-
-                self.texto_saida._original_append(texto_tela)
+                # Insere como texto puro via QTextCursor: nunca interpreta HTML nem exibe entidades (&gt;, &amp;, etc.)
+                anexar_texto_plano_tela(self.texto_saida, texto)
                 self._chars_na_tela += len(texto)
 
                 if self._chars_na_tela > 500000:
@@ -420,7 +435,7 @@ class UiClassicaMixin:
                         "   2. Clique em 'Salvar Relatório em TXT' ou 'Copiar Relatório'.\n"
                         "===================================================================="
                     )
-                    self.texto_saida._original_append(aviso_corte)
+                    anexar_texto_plano_tela(self.texto_saida, aviso_corte)
 
         def clear_seguro():
             # Limpa simultaneamente a tela e a memória

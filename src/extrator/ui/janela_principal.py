@@ -166,7 +166,7 @@ from .temas import (
     obter_estilo_wb_inativo_moderno,
     obter_estilos_botoes_gps,
 )
-from .ui_classica import UiClassicaMixin, escapar_texto_para_html_tela
+from .ui_classica import UiClassicaMixin, anexar_texto_plano_tela
 from .ui_moderna import UiModernaMixin
 from .worker import WorkerAtualizacao, WorkerExtracao
 
@@ -2537,9 +2537,10 @@ class JanelaHashes(UiClassicaMixin, UiModernaMixin, QWidget):
                             self.texto_saida.append(msg_hash_logico)
                             linhas_log_auditoria.append(msg_hash_logico.strip())
 
-                            # noinspection PyUnresolvedReferences
-                            self.texto_saida._original_append(
-                                "   🔄 Terminal de verificação aberto. Acompanhe o progresso na nova janela...")
+                            anexar_texto_plano_tela(
+                                self.texto_saida,
+                                "   🔄 Terminal de verificação aberto. Acompanhe o progresso na nova janela...",
+                            )
                             QApplication.processEvents()
 
                             sucesso, msg_verificacao = verificar_integridade_automatica(
@@ -3984,13 +3985,11 @@ class JanelaHashes(UiClassicaMixin, UiModernaMixin, QWidget):
                     f.write(conteudo)
 
                 msg = f"\n💾 Relatório completo salvo automaticamente em:\n ↳ {self._raw_caminho_relatorio_auto}"
-                # O _original_append joga direto na tela, evitando salvar na memória (e consequentemente no TXT/Ctrl+C)
-                # noinspection PyUnresolvedReferences
-                self.texto_saida._original_append(escapar_texto_para_html_tela(msg))
+                # Insere direto na tela como texto plano, sem duplicar na memória (e consequentemente no TXT/Ctrl+C)
+                anexar_texto_plano_tela(self.texto_saida, msg)
             except Exception as e:
                 msg_erro = f"\n⚠️ Falha ao auto-salvar relatório completo: {e}"
-                # noinspection PyUnresolvedReferences
-                self.texto_saida._original_append(escapar_texto_para_html_tela(msg_erro))
+                anexar_texto_plano_tela(self.texto_saida, msg_erro)
             finally:
                 # Limpa a variável para não interferir em outras extrações futuras
                 self._raw_caminho_relatorio_auto = None
