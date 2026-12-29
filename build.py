@@ -68,6 +68,7 @@ nuitka_command = [
     "--include-package=pefile",
     "--include-package=tinytag",
     "--include-package=pymediainfo",
+    "--include-package=magic",
 
     # Bibliotecas de e-mail e as suas subdependências frágeis ao Nuitka
     "--include-package=extract_msg",
@@ -130,22 +131,25 @@ print("Gerando registro de integridade da pasta .dist (Hashes)...")
 
 manifesto_path = os.path.join("src", "hashes_lancamento.sha256")
 
-with open(manifesto_path, "w", encoding="utf-8") as f_out:
+with open(manifesto_path, "w", encoding="utf-8", newline="\n") as f_out:
     # Adiciona primeiro os metadados principais
     f_out.write(f"# Hash do Codigo Fonte (.py): {source_hash}\n")
-    f_out.write(f"# Gerado apos compilacao Nuitka (Standalone)\n\n")
+    f_out.write("# Gerado apos compilacao Nuitka (Standalone)\n\n")
 
-    # Percorre todos os arquivos da pasta .dist (incluindo o seu .exe e .dlls)
+    # Percorre todos os arquivos da pasta .dist em ordem determinística (incluindo o .exe e DLLs)
     for root, dirs, files in os.walk(dist_dir):
-        for file in files:
+        dirs.sort()
+        for file in sorted(files):
+            if file == "hashes_lancamento.sha256" and os.path.abspath(root) == os.path.abspath(dist_dir):
+                continue
             filepath = os.path.join(root, file)
             # Lê cada arquivo e gera o hash
             with open(filepath, "rb") as f_in:
                 file_hash = hashlib.sha256(f_in.read()).hexdigest().upper()
 
-            # Formato padrão de lista de hashes (facilmente verificável por softwares)
-            # Salva o caminho relativo para ficar limpo
-            rel_path = os.path.relpath(filepath, "src")
+            # Caminho relativo à raiz do pacote extraído (dist_dir) em formato POSIX '/'
+            # para permitir verificação direta via sha256sum -c hashes_lancamento.sha256
+            rel_path = os.path.relpath(filepath, dist_dir).replace("\\", "/")
             f_out.write(f"{file_hash} *{rel_path}\n")
 
 print(f"Manifesto de integridade gerado em: {manifesto_path}")

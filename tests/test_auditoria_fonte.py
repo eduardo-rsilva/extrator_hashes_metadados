@@ -92,6 +92,13 @@ class TestAuditoriaFonte(unittest.TestCase):
             self.assertIn(hash_raiz_esp, leia_me_txt)
             self.assertIn(VERSAO_APP, leia_me_txt)
 
+    def test_build_py_inclui_pacote_magic_e_manifesto_relativo_ao_dist_dir(self):
+        """Valida em build.py a inclusão explícita de --include-package=magic e caminhos relativos a dist_dir."""
+        build_py = (SRC_DIR.parent / "build.py").read_text(encoding="utf-8")
+        self.assertIn('"--include-package=magic"', build_py)
+        self.assertIn("os.path.relpath(filepath, dist_dir)", build_py)
+        self.assertNotIn('os.path.relpath(filepath, "src")', build_py)
+
 
 if __name__ == "__main__":
     unittest.main()
