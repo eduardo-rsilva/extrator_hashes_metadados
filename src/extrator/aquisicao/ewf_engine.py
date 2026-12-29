@@ -14,7 +14,8 @@ from ..caminhos import (
     obter_caminho_ewfverify,
     obter_caminho_io_windows,
 )
-from .win32_raw import CloseHandle, device_get_length_bytes, open_device_readonly
+from ..forense.sistema_windows import estimar_tamanho_dispositivo_sem_uac
+from .win32_raw import obter_tamanho_dispositivo_seguro
 
 _REGEX_EXTENSAO_SEGMENTO_EWF = re.compile(r"^\.e(?:\d{2}|[a-z]{2})$", re.IGNORECASE)
 
@@ -292,36 +293,29 @@ def executar_aquisicao_e01_ewf(
     caminho_destino = _preparar_caminho_base_destino_ewf(caminho_destino)
 
     # ---> VALIDAÇÃO PREVENTIVA DE ESPAÇO (Formato E01) <---
-    # Captura o tamanho bruto da origem usando a API de baixo nível do programa
-    tamanho_origem_bytes = 0
-    try:
-        h_origem = open_device_readonly(device_path)
-        try:
-            tamanho_origem_bytes = device_get_length_bytes(h_origem)
-        finally:
-            # Garante que o handle seja fechado mesmo se der erro na leitura dos bytes
-            CloseHandle(h_origem)
-    except Exception:
-        pass
+    # Só consulta tamanho e espaço livre quando houver callback de confirmação (evita WMI ocioso)
+    if confirmar_espaco_insuficiente is not None:
+        tamanho_origem_bytes = obter_tamanho_dispositivo_seguro(device_path)
+        if tamanho_origem_bytes <= 0:
+            tamanho_origem_bytes = estimar_tamanho_dispositivo_sem_uac(device_path)
 
-    if tamanho_origem_bytes > 0:
-        try:
-            dir_destino = os.path.dirname(caminho_destino)
-            uso_destino = shutil.disk_usage(obter_caminho_io_windows(dir_destino))
-            espaco_livre = uso_destino.free
+        if tamanho_origem_bytes > 0:
+            try:
+                dir_destino = os.path.dirname(caminho_destino)
+                uso_destino = shutil.disk_usage(obter_caminho_io_windows(dir_destino))
+                espaco_livre = uso_destino.free
 
-            # Margem de segurança de 100 MB para logs e metadados E01
-            folga = 100 * 1024 * 1024
-            espaco_necessario = tamanho_origem_bytes + folga
+                # Margem de segurança de 100 MB para logs e metadados E01
+                folga = 100 * 1024 * 1024
+                espaco_necessario = tamanho_origem_bytes + folga
 
-            if espaco_livre < espaco_necessario:
-                if confirmar_espaco_insuficiente is not None:
+                if espaco_livre < espaco_necessario:
                     continuar = confirmar_espaco_insuficiente(tamanho_origem_bytes, espaco_livre)
                     if not continuar:
                         raise RuntimeError("Operação cancelada pelo usuário (Espaço insuficiente no destino).")
-        except Exception as e:
-            if "Operação cancelada" in str(e):
-                raise
+            except Exception as e:
+                if "Operação cancelada" in str(e):
+                    raise
     # -----------------------------------------------------------------------
 
     if metadados is None:

@@ -4,6 +4,7 @@ from ctypes import wintypes
 import json
 import os
 import re
+import shutil
 import struct
 import subprocess
 
@@ -398,6 +399,44 @@ def formatar_bytes_dinamico(tamanho_bytes: int) -> str:
 
     # Retorna formatado com vírgula no padrão brasileiro
     return f"{valor:.2f}".replace(".", ",") + f" {unidades[indice]}"
+
+
+def estimar_tamanho_dispositivo_sem_uac(
+    device_path: str,
+    *,
+    mapa_tamanhos: dict[str, int] | None = None,
+) -> int:
+    """Estima o tamanho em bytes de um volume lógico ou PhysicalDrive sem exigir privilégios UAC.
+
+    Utilizado como fallback quando ``obter_tamanho_dispositivo_seguro()`` retorna ``0``
+    (Erro 5 em discos fixos/PhysicalDrive sob usuário padrão).
+    """
+    chave = str(device_path or "").strip().upper()
+    if not chave:
+        return 0
+
+    if mapa_tamanhos:
+        valor_cache = mapa_tamanhos.get(chave, 0)
+        if valor_cache and valor_cache > 0:
+            return int(valor_cache)
+
+    m_vol = re.match(r"^(?:\\\\\.\\)?([A-Z]):\\?$", chave)
+    if m_vol:
+        letra = m_vol.group(1)
+        try:
+            return int(shutil.disk_usage(f"{letra}:\\").total)
+        except Exception:
+            return 0
+
+    if re.match(r"^\\\\\.\\PHYSICALDRIVE\d+$", chave):
+        for disco in listar_discos_fisicos_windows():
+            if str(disco.get("device_id", "")).strip().upper() == chave:
+                try:
+                    return int(disco.get("size", 0))
+                except (ValueError, TypeError):
+                    return 0
+
+    return 0
 
 
 def obter_info_volume(caminho):

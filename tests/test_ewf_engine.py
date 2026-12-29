@@ -313,6 +313,72 @@ class TestEwfEngineSegmentosEDestino(unittest.TestCase):
             self.assertFalse(ok3)
             self.assertIn("Não foi possível localizar a linha do SHA-256", msg3)
 
+    def test_executar_aquisicao_e01_valida_espaco_sem_uac_aborto_e_limpeza_temporarios(self):
+        """Testa executar_aquisicao_e01_ewf: fallback de espaço sem UAC, aborto sem SUCCESS e limpeza de .ps1/log."""
+        from types import SimpleNamespace
+        from unittest.mock import MagicMock, patch
+        from extrator.aquisicao.ewf_engine import executar_aquisicao_e01_ewf
+
+        with tempfile.TemporaryDirectory() as tmp:
+            destino = str(Path(tmp) / "imagem_teste.e01")
+            pasta_temp = Path(tmp) / "temp_ewf"
+            pasta_temp.mkdir()
+
+            # 1) Fallback de tamanho sem UAC dispara callback de espaço insuficiente e cancela antes do Popen
+            chamadas_cb = []
+
+            def cb_cancelar(tam_orig, livre):
+                chamadas_cb.append((tam_orig, livre))
+                return False
+
+            with (
+                patch("extrator.aquisicao.ewf_engine.obter_caminho_ewfacquire", return_value=r"C:\ewf\ewfacquire.exe"),
+                patch("extrator.aquisicao.ewf_engine.obter_caminho_curto_dos", side_effect=lambda p: p),
+                patch("extrator.aquisicao.ewf_engine.obter_tamanho_dispositivo_seguro", return_value=0),
+                patch("extrator.aquisicao.ewf_engine.estimar_tamanho_dispositivo_sem_uac", return_value=10 * 1024**3),
+                patch(
+                    "extrator.aquisicao.ewf_engine.shutil.disk_usage",
+                    return_value=SimpleNamespace(total=20 * 1024**3, used=19 * 1024**3, free=1 * 1024**3),
+                ),
+                patch("extrator.aquisicao.ewf_engine.subprocess.Popen") as mock_popen,
+            ):
+                with self.assertRaises(RuntimeError) as ctx_espaco:
+                    executar_aquisicao_e01_ewf(
+                        r"\\.\PhysicalDrive3",
+                        destino,
+                        {"caso": "X"},
+                        confirmar_espaco_insuficiente=cb_cancelar,
+                    )
+
+            self.assertIn("Espaço insuficiente", str(ctx_espaco.exception))
+            self.assertEqual(chamadas_cb, [(10 * 1024**3, 1 * 1024**3)])
+            mock_popen.assert_not_called()
+
+            # 2) returncode == 0 mas log sem 'SUCCESS'/'COMPLETED' (com 'Status: at') lança cancelamento e limpa temp
+            def fake_popen_abortado(_cmd, **_kwargs):
+                for arq in pasta_temp.glob("ers_ewf_runner_*.ps1"):
+                    token = arq.stem.replace("ers_ewf_runner_", "")
+                    (pasta_temp / f"ers_ewf_console_{token}.txt").write_text(
+                        "Status: at 12%.\n", encoding="utf-8"
+                    )
+                proc = MagicMock()
+                proc.poll.side_effect = [None, 0]
+                proc.returncode = 0
+                return proc
+
+            with (
+                patch("extrator.aquisicao.ewf_engine.obter_caminho_ewfacquire", return_value=r"C:\ewf\ewfacquire.exe"),
+                patch("extrator.aquisicao.ewf_engine.obter_caminho_curto_dos", side_effect=lambda p: p),
+                patch("extrator.aquisicao.ewf_engine.tempfile.gettempdir", return_value=str(pasta_temp)),
+                patch("extrator.aquisicao.ewf_engine.subprocess.Popen", side_effect=fake_popen_abortado),
+                patch("extrator.aquisicao.ewf_engine.time.sleep"),
+            ):
+                with self.assertRaises(RuntimeError) as ctx_abort:
+                    executar_aquisicao_e01_ewf(r"\\.\PhysicalDrive3", destino, {"caso": "X"})
+
+            self.assertIn("CANCELADA OU INTERROMPIDA", str(ctx_abort.exception))
+            self.assertEqual(list(pasta_temp.iterdir()), [])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -114,6 +114,7 @@ from ..forense.bibliotecas import (
 )
 from ..forense.hashing import detectar_arquivo_vazio
 from ..forense.sistema_windows import (
+    estimar_tamanho_dispositivo_sem_uac,
     formatar_bytes_dinamico,
     listar_discos_fisicos_windows,
     obter_info_hardware_por_letra,
@@ -1265,6 +1266,7 @@ class JanelaHashes(UiClassicaMixin, UiModernaMixin, QWidget):
         # 1. Lista A:\ a Z:\ presentes (Volumes Lógicos Montados)
         drives_mask = kernel32.GetLogicalDrives()
         out = []
+        self._tamanhos_unidades_bytes = {}
         for i in range(26):
             if drives_mask & (1 << i):
                 letter = chr(ord("A") + i)
@@ -1276,6 +1278,8 @@ class JanelaHashes(UiClassicaMixin, UiModernaMixin, QWidget):
                 try:
                     uso = shutil.disk_usage(root)
                     capacidade_str = formatar_bytes(uso.total)
+                    self._tamanhos_unidades_bytes[root.upper()] = int(uso.total)
+                    self._tamanhos_unidades_bytes[f"\\\\.\\{letter.upper()}:"] = int(uso.total)
                 except Exception:
                     pass
 
@@ -1284,6 +1288,12 @@ class JanelaHashes(UiClassicaMixin, UiModernaMixin, QWidget):
         # 2. Lista os Discos Físicos (PhysicalDrives) via PowerShell (CIM) com fallback WMIC
         for disco in listar_discos_fisicos_windows():
             capacidade_str = formatar_bytes(disco["size"])
+            try:
+                tamanho_disco = int(disco["size"])
+                if tamanho_disco > 0:
+                    self._tamanhos_unidades_bytes[str(disco["device_id"]).strip().upper()] = tamanho_disco
+            except (ValueError, TypeError):
+                pass
             out.append((
                 f"Disco {disco['numero']}",
                 disco["device_id"],
@@ -2110,8 +2120,13 @@ class JanelaHashes(UiClassicaMixin, UiModernaMixin, QWidget):
             nome_da_imagem = f"imagem_forense_{info.get('serial') or 'raw'}"
 
             # ---> PREPARAÇÃO: CAPTURA DO TAMANHO DA ORIGEM PARA VALIDAÇÃO DE ESPAÇO <---
-            # Usa lógica nativa de baixo-nível que ignora partições, lê os limites físicos e garante CloseHandle
+            # Tenta leitura nativa de baixo nível e cai para estimativa sem UAC (cache/WMI/disk_usage) se Erro 5
             tamanho_origem_bytes = obter_tamanho_dispositivo_seguro(device_path)
+            if tamanho_origem_bytes <= 0:
+                tamanho_origem_bytes = estimar_tamanho_dispositivo_sem_uac(
+                    device_path,
+                    mapa_tamanhos=getattr(self, "_tamanhos_unidades_bytes", None),
+                )
             espaco_ja_validado = False
 
             while True:

@@ -366,6 +366,39 @@ class TestArquiteturaAdsEBibliotecas(unittest.TestCase):
             with patch.object(mod_bib, "_MOTOR_MAGIC_CACHE", motor_falso):
                 self.assertIs(mod_bib.obter_motor_magic(), motor_falso)
 
+    def test_estimar_tamanho_dispositivo_sem_uac_usa_cache_disk_usage_e_cim(self):
+        """Valida estimativa sem UAC via mapa em cache, shutil.disk_usage para volumes lógicos e WMI/CIM para PhysicalDrive."""
+        from types import SimpleNamespace
+        from extrator.forense.sistema_windows import estimar_tamanho_dispositivo_sem_uac
+
+        # 1) Cache local (sem chamadas externas)
+        self.assertEqual(
+            estimar_tamanho_dispositivo_sem_uac(
+                r"\\.\PhysicalDrive9",
+                mapa_tamanhos={r"\\.\PHYSICALDRIVE9": 4_000_000_000},
+            ),
+            4_000_000_000,
+        )
+
+        # 2) Volume lógico via shutil.disk_usage
+        with patch(
+            "extrator.forense.sistema_windows.shutil.disk_usage",
+            return_value=SimpleNamespace(total=16_000_000_000, used=1, free=1),
+        ) as mock_du:
+            self.assertEqual(estimar_tamanho_dispositivo_sem_uac(r"\\.\E:"), 16_000_000_000)
+            mock_du.assert_called_once_with("E:\\")
+
+        # 3) Disco físico via listar_discos_fisicos_windows
+        discos_fake = [
+            {"device_id": r"\\.\PHYSICALDRIVE3", "numero": "3", "model": "HD", "size": 500_000_000_000}
+        ]
+        with patch(
+            "extrator.forense.sistema_windows.listar_discos_fisicos_windows",
+            return_value=discos_fake,
+        ):
+            self.assertEqual(estimar_tamanho_dispositivo_sem_uac(r"\\.\PhysicalDrive3"), 500_000_000_000)
+            self.assertEqual(estimar_tamanho_dispositivo_sem_uac(r"\\.\PhysicalDrive99"), 0)
+
 
 if __name__ == "__main__":
     unittest.main()
