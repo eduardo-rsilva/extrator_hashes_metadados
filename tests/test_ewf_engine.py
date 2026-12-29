@@ -17,6 +17,8 @@ from extrator.aquisicao.ewf_engine import (
     _higienizar_metadado_ewf,
     _montar_comando_ps_ewfverify,
     _montar_script_ps1_ewfacquire,
+    _preparar_caminho_base_destino_ewf,
+    listar_segmentos_imagem_ewf,
 )
 
 
@@ -175,6 +177,48 @@ class TestEwfEngineDecodificacaoPowerShell(unittest.TestCase):
         self.assertEqual(_decodificar_saida_powershell(frase.encode("utf-8")), frase)
         self.assertEqual(_decodificar_saida_powershell(b"\xef\xbb\xbf" + frase.encode("utf-8")), frase)
         self.assertEqual(_decodificar_saida_powershell(frase.encode("cp1252")), frase)
+
+
+class TestEwfEngineSegmentosEDestino(unittest.TestCase):
+    """Valida preservação do nome-base ao sobrescrever .E01 e listagem de segmentos (.E01..E99/.EAA..EZZ)."""
+
+    def test_preparar_caminho_base_destino_preserva_nome_longo_mesmo_quando_e01_ja_existe(self):
+        """Cria um .e01 preexistente na pasta e confirma que o nome-base não é convertido para 8.3 (IMAGEM~1)."""
+        with tempfile.TemporaryDirectory() as tmp:
+            pasta = Path(tmp) / "Evidência Longa [2026]"
+            pasta.mkdir(parents=True, exist_ok=True)
+            destino_existente = pasta / "imagem_forense_serial_123456.e01"
+            destino_existente.write_bytes(b"E01_ANTERIOR")
+
+            base = _preparar_caminho_base_destino_ewf(str(destino_existente))
+            self.assertEqual(os.path.basename(base), "imagem_forense_serial_123456")
+            self.assertNotIn("~", os.path.basename(base))
+            self.assertFalse(base.lower().endswith(".e01"))
+
+    def test_listar_segmentos_suporta_colchetes_e_captura_segmentos_eaa_em_ordem(self):
+        """Cria pasta com '[' e ']' contendo .E01..E99, .EAA, .EAB e arquivos extras e valida filtragem/ordem."""
+        with tempfile.TemporaryDirectory() as tmp:
+            pasta = Path(tmp) / "[2026] Caso [A]"
+            pasta.mkdir(parents=True, exist_ok=True)
+            base = pasta / "imagem_forense_99"
+
+            for ext in (".EAB", ".E02", ".EAA", ".E99", ".E01", ".ewf.log", ".txt"):
+                (pasta / f"imagem_forense_99{ext}").write_bytes(b"x")
+            # Outro prefixo parecido não deve ser misturado
+            (pasta / "imagem_forense_99_extra.E01").write_bytes(b"x")
+
+            encontrados = listar_segmentos_imagem_ewf(f"{base}.E01")
+            nomes = [os.path.basename(p) for p in encontrados]
+            self.assertEqual(
+                nomes,
+                [
+                    "imagem_forense_99.E01",
+                    "imagem_forense_99.E02",
+                    "imagem_forense_99.E99",
+                    "imagem_forense_99.EAA",
+                    "imagem_forense_99.EAB",
+                ],
+            )
 
 
 if __name__ == "__main__":

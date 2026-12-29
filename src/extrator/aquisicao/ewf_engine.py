@@ -10,8 +10,59 @@ from ..caminhos import (
     obter_caminho_curto_dos,
     obter_caminho_ewfacquire,
     obter_caminho_ewfverify,
+    obter_caminho_io_windows,
 )
 from .win32_raw import CloseHandle, device_get_length_bytes, open_device_readonly
+
+_REGEX_EXTENSAO_SEGMENTO_EWF = re.compile(r"^\.e(?:\d{2}|[a-z]{2})$", re.IGNORECASE)
+
+
+def _preparar_caminho_base_destino_ewf(caminho_destino: str) -> str:
+    """Remove extensão .e01 e converte apenas a pasta pai para 8.3, preservando o nome-base exato.
+
+    Evita que sobrescritas em arquivos .e01 existentes sejam convertidas para 8.3 (ex.: IMAGEM~1),
+    o que faria o ewfacquire gravar IMAGEM~1.ewf.log em vez do nome longo esperado pela GUI.
+    """
+    caminho_norm = os.path.normpath(str(caminho_destino))
+    if caminho_norm.lower().endswith(".e01"):
+        caminho_norm = caminho_norm[:-4]
+    pasta_pai, nome_base = os.path.split(caminho_norm)
+    if pasta_pai:
+        pasta_pai = obter_caminho_curto_dos(pasta_pai)
+        return os.path.normpath(os.path.join(pasta_pai, nome_base))
+    return nome_base
+
+
+def listar_segmentos_imagem_ewf(caminho_imagem: str) -> list[str]:
+    """Lista e ordena todos os segmentos EWF (.E01..E99 e .EAA..EZZ) na pasta da imagem.
+
+    Usa os.listdir + obter_caminho_io_windows em vez de glob.glob para suportar colchetes
+    ('[', ']') no caminho e diretórios acima de MAX_PATH.
+    """
+    base_name = os.path.splitext(str(caminho_imagem))[0]
+    pasta_pai, prefixo_base = os.path.split(base_name)
+    if not pasta_pai:
+        pasta_pai = "."
+
+    pasta_io = obter_caminho_io_windows(pasta_pai)
+    if not os.path.isdir(pasta_io):
+        return []
+
+    prefixo_lower = prefixo_base.lower()
+    segmentos = []
+    for nome in os.listdir(pasta_io):
+        stem, ext = os.path.splitext(nome)
+        if stem.lower() == prefixo_lower and _REGEX_EXTENSAO_SEGMENTO_EWF.match(ext):
+            segmentos.append(os.path.join(pasta_pai, nome))
+
+    # Ordenação forense: segmentos numéricos (.e01..e99) antes dos alfabéticos (.eaa..ezz)
+    def _chave_ordenacao(caminho_seg: str) -> tuple[int, str]:
+        ext_low = os.path.splitext(caminho_seg)[1].lower()
+        is_alpha = 1 if (len(ext_low) == 4 and ext_low[2:].isalpha()) else 0
+        return (is_alpha, ext_low)
+
+    segmentos.sort(key=_chave_ordenacao)
+    return segmentos
 
 
 def _decodificar_saida_powershell(raw_bytes: bytes) -> str:
@@ -203,7 +254,7 @@ def executar_aquisicao_e01_ewf(
         raise FileNotFoundError("O executável 'ewfacquire.exe' não foi localizado.")
 
     caminho_ewf = obter_caminho_curto_dos(caminho_ewf)
-    caminho_destino = obter_caminho_curto_dos(caminho_destino)
+    caminho_destino = _preparar_caminho_base_destino_ewf(caminho_destino)
 
     # ---> VALIDAÇÃO PREVENTIVA DE ESPAÇO (Formato E01) <---
     # Captura o tamanho bruto da origem usando a API de baixo nível do programa
@@ -240,9 +291,6 @@ def executar_aquisicao_e01_ewf(
 
     if metadados is None:
         metadados = {}
-
-    if caminho_destino.lower().endswith('.e01'):
-        caminho_destino = caminho_destino[:-4]
 
     # CORREÇÃO 1: Normaliza o caminho para forçar o uso exclusivo de barras invertidas (\)
     # Isso evita o erro "\\?\D:\/" no C++ do ewfacquire

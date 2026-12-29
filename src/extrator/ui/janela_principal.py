@@ -3,7 +3,6 @@
 
 from collections import Counter
 import datetime
-import glob
 import hashlib
 import html
 import json
@@ -49,6 +48,7 @@ except ImportError:
 
 from ..aquisicao.ewf_engine import (
     executar_aquisicao_e01_ewf,
+    listar_segmentos_imagem_ewf,
     verificar_integridade_automatica,
 )
 from ..aquisicao.raw_engine import run_raw_helper_elevated
@@ -2412,11 +2412,8 @@ class JanelaHashes(UiClassicaMixin, UiModernaMixin, QWidget):
 
                 base_name = os.path.splitext(caminho_imagem)[0]
 
-                # Coleta apenas os pedaços da imagem (.e01, .e02...)
-                arquivos_imagem = sorted([f for f in glob.glob(f"{base_name}.*") if
-                                          f.lower().endswith(('.e01')) or re.match(r'\.e\d{2}$',
-                                                                                            os.path.splitext(f)[
-                                                                                                1].lower())])
+                # Coleta todos os segmentos da imagem (.e01..e99 e .eaa..ezz), suportando '['/']' e MAX_PATH
+                arquivos_imagem = listar_segmentos_imagem_ewf(caminho_imagem)
                 arquivo_log = f"{base_name}.ewf.log"
 
                 linhas_log_auditoria = []
