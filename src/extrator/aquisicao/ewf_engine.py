@@ -252,6 +252,30 @@ def verificar_integridade_automatica(caminho_imagem_e01, hash_sha256_log, on_tic
                 pass
 
 
+def _montar_comando_ps_uac_runner(caminho_script_ps1: str, *, elevar_uac: bool = True) -> list[str]:
+    """Monta o comando PowerShell que invoca o script .ps1 via Start-Process com quoting seguro.
+
+    No Windows PowerShell 5.1, ``Start-Process -ArgumentList @(...)`` concatena o array com
+    espaço simples sem adicionar aspas ao redor de argumentos contendo espaços. Envolver
+    ``$scriptPath`` em aspas duplas garante execução mesmo quando ``%TEMP%`` possui espaços,
+    acentos, apóstrofos, cifrões ou colchetes.
+    """
+    caminho_script_ps1_ps = _formatar_literal_ps(caminho_script_ps1)
+    verb_part = "-Verb RunAs " if elevar_uac else ""
+    window_style = "Normal" if elevar_uac else "Hidden"
+    return [
+        "powershell",
+        "-NoProfile",
+        "-ExecutionPolicy", "Bypass",
+        "-Command",
+        f"$scriptPath = {caminho_script_ps1_ps}; "
+        "$scriptArg = '\"' + ($scriptPath -replace '\"', '\\\"') + '\"'; "
+        f"$argList = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', '{window_style}', '-File', $scriptArg); "
+        f"try {{ $p = Start-Process -FilePath 'powershell' -ArgumentList $argList {verb_part}-Wait -PassThru -ErrorAction Stop; "
+        "if ($null -ne $p) { exit $p.ExitCode } else { exit 1 } } catch { exit 1 }",
+    ]
+
+
 def executar_aquisicao_e01_ewf(
         device_path,
         caminho_destino,
@@ -335,19 +359,7 @@ def executar_aquisicao_e01_ewf(
     except Exception as e:
         raise RuntimeError(f"Falha ao criar script temporário de extração: {e}")
 
-    caminho_script_ps1_ps = _formatar_literal_ps(caminho_script_ps1)
-
-    # Passa os argumentos como um Array ( @() ).
-    # O próprio PowerShell se encarrega de colocar as aspas certas caso a pasta tenha espaços.
-    ps_cmd = [
-        "powershell",
-        "-NoProfile",
-        "-ExecutionPolicy", "Bypass",
-        "-Command",
-        f"$scriptPath = {caminho_script_ps1_ps}; "
-        f"$argList = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Normal', '-File', $scriptPath); "
-        f"try {{ $p = Start-Process -FilePath 'powershell' -ArgumentList $argList -Verb RunAs -Wait -PassThru -ErrorAction Stop; if ($null -ne $p) {{ exit $p.ExitCode }} else {{ exit 1 }} }} catch {{ exit 1 }}"
-    ]
+    ps_cmd = _montar_comando_ps_uac_runner(caminho_script_ps1, elevar_uac=True)
 
     creationflags = 0x08000000 if os.name == 'nt' else 0
 

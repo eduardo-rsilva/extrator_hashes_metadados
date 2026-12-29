@@ -16,6 +16,7 @@ from extrator.aquisicao.ewf_engine import (
     _formatar_literal_ps,
     _higienizar_metadado_ewf,
     _montar_comando_ps_ewfverify,
+    _montar_comando_ps_uac_runner,
     _montar_script_ps1_ewfacquire,
     _preparar_caminho_base_destino_ewf,
     listar_segmentos_imagem_ewf,
@@ -157,6 +158,37 @@ class TestEwfEnginePowerShellEscaping(unittest.TestCase):
             self.assertEqual(recebidos[recebidos.index("-E") + 1], laudo_orig)
             self.assertEqual(recebidos[recebidos.index("-e") + 1], "Dr. Joao d'Avila")
             self.assertEqual(recebidos[-1], r"\\.\PhysicalDrive9")
+
+    @unittest.skipUnless(os.name == "nt", "Teste real de Start-Process no Windows PowerShell 5.1")
+    def test_start_process_uac_runner_executa_ps1_em_temp_com_espacos_acentos_e_especiais(self):
+        """Executa Start-Process real no PowerShell 5.1 apontando para .ps1 em pasta com espaços, acentos, ' e $."""
+        with tempfile.TemporaryDirectory() as tmp:
+            pasta_temp_com_espaco = Path(tmp) / "Maria Silva O'Connor [Temp] $1"
+            pasta_temp_com_espaco.mkdir(parents=True, exist_ok=True)
+            marcador = pasta_temp_com_espaco / "executou.txt"
+            script_ps1 = pasta_temp_com_espaco / "ers_ewf_runner_teste.ps1"
+            script_ps1.write_text(
+                f"[System.IO.File]::WriteAllText({_formatar_literal_ps(str(marcador))}, 'OK_SPACE_TEMP'); exit 0\n",
+                encoding="utf-8-sig",
+            )
+
+            # Confirma presença de -Verb RunAs e quoting em modo produção
+            cmd_uac = _montar_comando_ps_uac_runner(str(script_ps1), elevar_uac=True)
+            self.assertIn("-Verb RunAs", cmd_uac[-1])
+            self.assertIn("$scriptArg", cmd_uac[-1])
+
+            # Executa o mesmo Start-Process no PowerShell 5.1 real (sem -Verb RunAs para não abrir prompt UAC)
+            cmd_exec = _montar_comando_ps_uac_runner(str(script_ps1), elevar_uac=False)
+            res = subprocess.run(
+                cmd_exec,
+                capture_output=True,
+                text=True,
+                timeout=20,
+                creationflags=0x08000000,
+            )
+            self.assertEqual(res.returncode, 0, f"STDERR: {res.stderr}\nSTDOUT: {res.stdout}")
+            self.assertTrue(marcador.is_file(), "Start-Process falhou ao executar .ps1 em diretório com espaços")
+            self.assertEqual(marcador.read_text(encoding="utf-8"), "OK_SPACE_TEMP")
 
 
 class TestEwfEngineDecodificacaoPowerShell(unittest.TestCase):
