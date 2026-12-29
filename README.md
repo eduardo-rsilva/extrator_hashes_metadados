@@ -14,7 +14,8 @@
 > ### ⚙️ Compatibilidade e Requisitos de Sistema
 > * **Sistema Operacional:** Exclusivo para Windows 64-bits (x64).
 > * **Funcionalidades Básicas:** A extração padrão de hashes e metadados opera normalmente em versões mais antigas do Windows (como o Windows 7 e 8.1), desde que suportadas pelo ambiente gráfico.
-> * **⚠️ Limitação Crítica (Aquisição E01 e Write-Blocker):** As ferramentas avançadas de imagem forense e proteção de escrita exigem rigorosamente o **Windows 10 ou superior**. Elas dependem de recursos modernos e diretivas de execução exclusivas do *PowerShell 5.1*. O uso em versões anteriores (como o Windows 7) causará falha de execução (Código 4294770688).
+> * **⚠️ Limitação Crítica (Aquisição E01, Discos Físicos e Write-Blocker):** As ferramentas avançadas de imagem forense, listagem moderna de discos físicos via *PowerShell CIM (`Get-CimInstance`)* — totalmente compatível com **Windows 11 24H2+** mesmo após a remoção do `wmic` pela Microsoft — e proteção de escrita exigem rigorosamente o **Windows 10 ou superior**. Elas dependem de recursos modernos e diretivas de execução exclusivas do *PowerShell 5.1*. O uso em versões anteriores (como o Windows 7) causará falha de execução (Código 4294770688).
+> * **Recomendação de Pasta Portátil:** Embora as evidências possam residir em caminhos profundos (`> 260` caracteres), recomenda-se descompactar o aplicativo portátil em um diretório curto (ex.: `C:\Extrator\`) para máxima compatibilidade das bibliotecas nativas C/C++.
 
 ---
 
@@ -30,7 +31,8 @@
 A base da ferramenta é a geração simultânea de **múltiplos hashes** (CRC32, MD5, SHA-1, SHA-256, SHA-384, SHA-512). Para garantir a **cadeia de custódia** e a segurança forense durante a leitura, foi implementado um **File Lock** (via API do Windows): assim que o arquivo começa a ser lido, ele é travado contra qualquer tipo de modificação paralela. 
 
 Além disso:
-* Utiliza **"Seleção Literal" (Anti-Redirecionamento)**, ignorando resoluções nativas do Windows para links simbólicos e junções.
+* Utiliza **"Seleção Literal" (Anti-Redirecionamento)**, recusando seguir links simbólicos e junções NTFS (com registro explícito no laudo) e preservando o processamento normal de atalhos `.lnk`.
+* **Blindagem de Caminhos Longos (`> MAX_PATH`) e Unicode:** Suporta leitura e geração de relatórios para evidências em diretórios acima de 260 caracteres ou contendo caracteres especiais/emojis, mantendo os caminhos originais completos no laudo.
 * O programa calcula a **Entropia de Shannon** de cada arquivo, ajudando a diferenciar arquivos comprimidos legítimos de dados ofuscados ou criptografados.
 * Detecta automaticamente **"arquivos vazios"** baseando-se em hashes universais de 0 bytes.
 * **Detecção de Arquivos Duplicados (Triagem Otimizada):** Identifica e agrupa automaticamente arquivos idênticos processados no mesmo lote. A verificação prioriza a combinação de todos os algoritmos criptográficos selecionados (SHA-256, SHA-512, MD5, etc.). O CRC32 é utilizado como critério de comparação apenas em último caso (na ausência da seleção de hashes criptográficos), visando mitigar o risco de falsos positivos por colisão e garantir maior rigor técnico à triagem.
@@ -51,7 +53,8 @@ ___
 ## 🧾 Extração e Validação de Notas Fiscais Brasileiras (NF-e / CT-e / MDF-e)
 * **Identificação Universal:** Varredura automática e profunda no conteúdo textual dos arquivos em busca de Chaves de Acesso Padrão SEFAZ (44 dígitos).
 * **Validação Matemática (Módulo 11):** O extrator não confia apenas no comprimento da string. Ele aplica o algoritmo oficial da SEFAZ para atestar a autenticidade do Dígito Verificador, blindando o relatório contra falsos positivos (como códigos de barras de boletos ou sequências aleatórias).
-* **Decodificação Estruturada:** Chaves válidas são fatiadas e traduzidas automaticamente no laudo final, exibindo: UF de Origem (Estado), Mês e Ano da Emissão, CNPJ do Emitente formatado, Modelo do Documento (NF-e, NFC-e, CT-e, etc.), Série e o Número da Nota.
+* **Decodificação Estruturada:** Chaves válidas são fatiadas e traduzidas automaticamente no laudo final, exibindo: UF de Origem (Estado), Mês e Ano da Emissão, CNPJ do Emitente formatado, Modelo do Documento (NF-e, NFC-e, CT-e, etc.), Série, Número da Nota, Tipo de Emissão, Código Numérico e Dígito Verificador.
+* **Exportação para Excel (CSV):** Consolida todas as notas fiscais encontradas em planilha CSV (UTF-8 BOM com delimitador `;`), pronta para abertura direta no Microsoft Excel.
 * **Formatos Suportados:** A varredura de chaves funciona perfeitamente em PDFs (DANFEs), XMLs de notas e lotes, DOCX, XLSX e formatos de texto puro (TXT, CSV, JSON, LOG, EML).
 * **Alerta de PDF Escaneado:** O sistema identifica e emite um alerta forense caso o documento PDF analisado seja composto apenas por imagens (sem camada OCR de texto digital), informando ao analista o motivo da não extração da chave.
 * **Exceção Técnica (Formatos Legados):** Arquivos antigos do Microsoft Office (**.doc** e **.xls**) são intencionalmente ignorados nesta busca por possuírem arquitetura binária fechada (OLE Legado). Para extrair notas destes arquivos, converta-os previamente para PDF ou DOCX/XLSX.
@@ -72,7 +75,8 @@ Um diferencial crítico é o **bloqueio automático de arquivos "Apenas Online"*
 
 * **Triagem de Unidades:** Caso o usuário selecione a raiz de uma unidade (Pendrive ou HD), o programa extrai automaticamente o Rótulo (Label), o Serial do Volume, o Sistema de Arquivos (FS) e a **Capacidade Total** (formatada no padrão brasileiro), incluindo alertas técnicos quando mídias ópticas (CD/DVD) forem detectadas para evitar confusões em laudos.
 * **Proteção Anti-Thrashing (Hardware Lock):** O sistema mapeia em baixo nível a relação entre Volumes Lógicos e Discos Físicos reais. Impede ativamente que duas instâncias do programa realizem aquisições simultâneas no mesmo disco magnético ou SSD, prevenindo saturação severa de I/O e protegendo a vida útil da evidência física.
-* **Aquisição RAW:** Funcionalidade de **Aquisição Bit-a-bit**, exigindo elevação de privilégios (UAC). É possível escolher entre a extração do **Disco Físico Inteiro** (MBR/GPT, espaço não alocado e partições ocultas) ou apenas do Volume Lógico.
+* **Aquisição RAW:** Funcionalidade de **Aquisição Bit-a-bit**, exigindo elevação de privilégios (UAC). É possível escolher entre a extração do **Disco Físico Inteiro** (MBR/GPT, espaço não alocado e partições ocultas) ou apenas do Volume Lógico, com detecção de discos físicos via PowerShell CIM (compatível com Windows 11 24H2+), alerta preventivo de **Disco Vivo** e checagem de espaço livre no destino já sob usuário padrão.
+* **Resiliência em Hardware e Monitoramento:** Aplica *zero-padding* controlado em *bad blocks* físicos reais, interrompe imediatamente a aquisição `.dd` caso o dispositivo USB seja desconectado abruptamente (evitando geração de imagem zerada) e monitora o processo auxiliar elevado para destravar a interface em caso de encerramento externo ou bloqueio por Antivírus/EDR.
 * **Cópia Forense:** Durante essa extração, o sistema permite a geração simultânea de uma imagem **.dd** ou **.e01**.
 
 ---
@@ -138,7 +142,7 @@ Para lidar com extrações massivas (Terabytes de dados), a ferramenta foi redes
 ## 💾 Persistência e Confiabilidade
 * **Configurações:** Salva preferências do usuário de forma **criptografada**. 
 * **Estabilidade:** Possui manipulador de exceções global que gera logs detalhados (**Crash Logs**). 
-* **Transparência:** Software **Open Source**; permite a exportação do código-fonte em tempo real para auditoria e exibe sua própria assinatura digital (SHA-256). Adicionalmente, possui uma **Thread Assíncrona** que consulta a API do GitHub para alertar discretamente o usuário caso sua versão esteja obsoleta e insegura, sem comprometer a estabilidade (Air-gap safe).
+* **Transparência e Atualizações Seguras (Side-by-Side):** Software **Open Source**; permite a exportação do código-fonte modularizado em tempo real para auditoria (com manifesto criptográfico `manifesto_fontes.sha256`) e exibe sua assinatura digital (SHA-256). Adicionalmente, possui checagem assíncrona na API do GitHub e **atualização automática *side-by-side*** em *thread* dedicada, que baixa e extrai a nova versão em pasta paralela migrando o `config.dat` sem sobrescrever a instalação atual nem congelar a interface (Air-gap safe).
 * **Interface:** Aprimorada com um **Modo Administrador visual** (interface vermelha). As rotinas de cancelamento do RAW foram otimizadas a nível de CPU, reduzindo drasticamente as chamadas de verificação do disco.
 
 > Tudo isso roda com barras de progresso, botão para copiar o relatório ou salvar em TXT.
@@ -150,10 +154,10 @@ Para lidar com extrações massivas (Terabytes de dados), a ferramenta foi redes
 Para fins de reprodutibilidade, transparência e auditoria pericial, abaixo estão as chamadas exatas de linha de comando (CLI) que o extrator executa em segundo plano para realizar as operações críticas:
 
 **1. Extração de Metadados via ExifTool:**
-O extrator padroniza a chamada do ExifTool para todas as mídias (Imagens, Vídeos, Áudios e Documentos) forçando a saída estruturada e a formatação de coordenadas:
-`exiftool -charset filename=latin -charset utf8 -j -G -a -ee -api largefilesupport=1 -c "%+.6f" "caminho_da_evidencia.ext"`
+O extrator padroniza a chamada do ExifTool para todas as mídias (Imagens, Vídeos, Áudios e Documentos) enviando o caminho em UTF-8 via `stdin` (`-@ -`) e forçando a saída estruturada em JSON:
+`exiftool -charset filename=utf8 -charset utf8 -j -G -a -ee -api largefilesupport=1 -c "%+.6f" -@ -`
 
-* **`-charset`**: Força a leitura correta de caminhos e nomes de arquivos com acentuação e caracteres latinos.
+* **`-charset filename=utf8` e `-@ -`**: Recebe o caminho completo em UTF-8 via `stdin`, garantindo leitura confiável de caminhos longos (`> MAX_PATH`), acentuação e símbolos Unicode (emojis, travessões e outros alfabetos) mesmo em volumes sem nomes curtos 8.3.
 * **`-j`**: Retorna a saída formatada nativamente em JSON para *parsing* seguro no Python.
 * **`-G`**: Imprime o grupo estrutural ao qual o metadado pertence (ex: `QuickTime`, `EXIF`, `IFD0`).
 * **`-a`**: Permite a extração de tags duplicadas (útil para trilhas de vídeo/áudio múltiplas).
@@ -195,6 +199,12 @@ O executável oficial deste projeto é gerado utilizando o **Nuitka** com o comp
 ### Pré-requisitos
 - **Python:** Versão **3.12** (versões como a 3.13 podem causar instabilidade no backend em C gerado pelo Nuitka). 
 - **Compilador C:** Microsoft Visual Studio Build Tools (MSVC v143 ou superior) e o Windows 11 SDK.
+
+### Estrutura Modular e Testes Automatizados
+O código-fonte está organizado de forma modular em `src/extrator/` (`aquisicao/`, `forense/`, `validacao/`, `exportacao/` e `ui/`), acompanhado de uma suíte com **167 testes automatizados** em `tests/` (cobrindo hashing, aquisição RAW/`.E01`, PowerShell CIM sem `wmic`, caminhos longos, `libmagic`, ExifTool UTF-8, Custódia, NF-e, KML e interface):
+```cmd
+python -B -m unittest discover -s tests -v
+```
 
 ### Como compilar do zero
 1. Crie e ative um ambiente virtual com o Python 3.12:
