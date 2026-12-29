@@ -70,7 +70,6 @@ from ..aquisicao.write_blocker import (
     verificar_status_wb,
 )
 from ..atualizacoes import (
-    executar_atualizacao_automatica,
     iniciar_checagem_atualizacoes,
     iniciar_checagem_notas_desenvolvedor,
 )
@@ -160,7 +159,7 @@ from .temas import (
 )
 from .ui_classica import UiClassicaMixin, escapar_texto_para_html_tela
 from .ui_moderna import UiModernaMixin
-from .worker import WorkerExtracao
+from .worker import WorkerAtualizacao, WorkerExtracao
 
 
 class JanelaHashes(UiClassicaMixin, UiModernaMixin, QWidget):
@@ -183,6 +182,7 @@ class JanelaHashes(UiClassicaMixin, UiModernaMixin, QWidget):
         self.cancelar_operacao = False
         self.processando = False
         self._e01_em_andamento = False
+        self._worker_atualizacao = None
 
         self.setup_ui()
 
@@ -952,7 +952,14 @@ class JanelaHashes(UiClassicaMixin, UiModernaMixin, QWidget):
             webbrowser.open(link)
 
     def atualizar_programa_automaticamente(self, url_download_zip, nova_versao):
-        """Baixa o ZIP da release e extrai em uma nova pasta ao lado da atual (Side-by-Side)."""
+        """Baixa o ZIP da release e extrai em uma nova pasta ao lado da atual (Side-by-Side) via QThread."""
+        if (
+            hasattr(self, "_worker_atualizacao")
+            and self._worker_atualizacao is not None
+            and self._worker_atualizacao.isRunning()
+        ):
+            return
+
         self.texto_saida.clear()
         self.travar_interface()
 
@@ -960,17 +967,20 @@ class JanelaHashes(UiClassicaMixin, UiModernaMixin, QWidget):
         self.texto_saida.append("⏳ PREPARANDO NOVA VERSÃO... POR FAVOR, AGUARDE.")
         self.texto_saida.append("=======================================================\n")
 
-        def _ao_progresso(mensagem, processar_eventos=False):
-            self.texto_saida.append(mensagem)
-            if processar_eventos:
-                QApplication.processEvents()
+        self._worker_atualizacao = WorkerAtualizacao(url_download_zip, nova_versao, parent=self)
+        self._worker_atualizacao.sig_progresso.connect(self.texto_saida.append)
+        self._worker_atualizacao.sig_concluido.connect(self._finalizar_atualizacao_automatica)
+        self._worker_atualizacao.finished.connect(self._limpar_worker_atualizacao)
+        self._worker_atualizacao.start()
 
-        resultado = executar_atualizacao_automatica(
-            url_download_zip,
-            nova_versao,
-            on_progresso=_ao_progresso,
-        )
+    def _limpar_worker_atualizacao(self):
+        """Descarta a referência ao WorkerAtualizacao após o encerramento da QThread."""
+        if hasattr(self, "_worker_atualizacao") and self._worker_atualizacao is not None:
+            self._worker_atualizacao.deleteLater()
+            self._worker_atualizacao = None
 
+    def _finalizar_atualizacao_automatica(self, resultado: dict):
+        """Trata na thread da GUI o resultado retornado pelo WorkerAtualizacao."""
         status = resultado["status"]
         pasta_extracao = resultado["pasta_extracao"]
         erro = resultado["erro"]
@@ -1073,6 +1083,12 @@ class JanelaHashes(UiClassicaMixin, UiModernaMixin, QWidget):
 
         msg_conclusao.exec()  # 🛑 Pausa a execução aqui até o usuário clicar em "OK"
         # -----------------------------------------------------------------
+
+        # Limpa estado de processamento e aguarda saída da QThread antes de QApplication.quit()
+        # para evitar falso alerta de "Processamento em Andamento" no closeEvent
+        self.processando = False
+        if hasattr(self, "_worker_atualizacao") and self._worker_atualizacao is not None:
+            self._worker_atualizacao.wait(2000)
 
         # Abre a pasta nova na cara do usuário para ele ver o arquivo
         if os.name == 'nt':
@@ -2941,6 +2957,31 @@ class JanelaHashes(UiClassicaMixin, UiModernaMixin, QWidget):
             event.ignore()
             return
 
+        # Impede destruir a janela enquanto o download/extração da atualização está em andamento
+        atualizacao_ativa = (
+            hasattr(self, '_worker_atualizacao')
+            and self._worker_atualizacao is not None
+            and self._worker_atualizacao.isRunning()
+        )
+        if atualizacao_ativa:
+            msg_upd = QMessageBox(self)
+            msg_upd.setStyleSheet(estilo_msg_close)
+            msg_upd.setWindowTitle("Atualização em Andamento")
+            msg_upd.setIcon(QMessageBox.Icon.Warning)
+
+            fonte_upd = msg_upd.font()
+            fonte_upd.setPointSize(11)
+            msg_upd.setFont(fonte_upd)
+
+            msg_upd.setText("<b>O download ou a extração da atualização ainda está em andamento!</b>")
+            msg_upd.setInformativeText(
+                "Aguarde alguns segundos até a conclusão da atualização para evitar deixar arquivos incompletos."
+            )
+            msg_upd.addButton("Entendi", QMessageBox.ButtonRole.AcceptRole)
+            msg_upd.exec()
+            event.ignore()
+            return
+
         worker_ativo = hasattr(self, 'worker') and self.worker is not None and self.worker.isRunning()
         raw_ativo = hasattr(self, '_raw_timer') and self._raw_timer is not None and self._raw_timer.isActive()
 
@@ -3001,7 +3042,10 @@ class JanelaHashes(UiClassicaMixin, UiModernaMixin, QWidget):
                     except Exception:
                         pass
                 if self.worker.isRunning():
-                    self.worker.wait(5000)
+                    # Aguarda até 25s (superior ao timeout máximo de 20s do ExifTool em vídeo)
+                    if not self.worker.wait(25000):
+                        self.worker.terminate()
+                        self.worker.wait(2000)
 
         # ==========================================================
         # 1. VERIFICAÇÃO DO WRITE-BLOCKER ANTES DE FECHAR

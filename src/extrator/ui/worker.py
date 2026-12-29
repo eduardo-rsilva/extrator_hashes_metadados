@@ -15,6 +15,7 @@ import zlib
 from PySide6.QtCore import QThread, Signal
 
 from ..aquisicao.win32_raw import DRIVE_CDROM, get_drive_type
+from ..atualizacoes import executar_atualizacao_automatica
 from ..caminhos import obter_caminho_io_windows, obter_caminho_longo
 from ..constantes import MAPA_MODELO_DETALHADO, MAPA_UF
 from ..forense.bibliotecas import obter_motor_magic
@@ -598,3 +599,26 @@ class WorkerExtracao(QThread):
             "video_teve_fps_min_max": self.video_teve_fps_min_max,
         }
         self.sig_conclusao.emit(payload_final)
+
+
+class WorkerAtualizacao(QThread):
+    """Thread dedicada para baixar e extrair a atualização automática sem congelar a GUI."""
+
+    sig_progresso = Signal(str)
+    sig_concluido = Signal(dict)
+
+    def __init__(self, url_download_zip: str, nova_versao: str, parent=None):
+        super().__init__(parent)
+        self.url_download_zip = url_download_zip
+        self.nova_versao = nova_versao
+
+    def run(self):
+        def _emitir_progresso(mensagem: str, _processar_eventos: bool = False):
+            self.sig_progresso.emit(mensagem)
+
+        resultado = executar_atualizacao_automatica(
+            self.url_download_zip,
+            self.nova_versao,
+            on_progresso=_emitir_progresso,
+        )
+        self.sig_concluido.emit(resultado)

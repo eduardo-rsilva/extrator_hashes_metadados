@@ -123,6 +123,8 @@ class TestCloseEventProcessamentoAtivo(unittest.TestCase):
         fake.timer_wb.isActive.return_value = True
         fake._verificar_status_wb.return_value = False
         fake._e01_em_andamento = False
+        fake._worker_atualizacao = None
+        fake.worker.wait.return_value = True
         fake.janela_gps = None
         return fake
 
@@ -161,7 +163,8 @@ class TestCloseEventProcessamentoAtivo(unittest.TestCase):
 
         fake.acao_cancelar.assert_called_once()
         fake.timer_tempo.stop.assert_called_once()
-        fake.worker.wait.assert_called_once_with(5000)
+        fake.worker.wait.assert_called_once_with(25000)
+        fake.worker.terminate.assert_not_called()
         fake.timer_wb.stop.assert_called_once()
         event.accept.assert_called_once()
         event.ignore.assert_not_called()
@@ -200,6 +203,71 @@ class TestCloseEventProcessamentoAtivo(unittest.TestCase):
         event.accept.assert_not_called()
         fake.acao_cancelar.assert_not_called()
         fake_msg.exec.assert_called_once()
+
+    def test_close_event_impede_fechamento_durante_atualizacao_em_qthread(self):
+        """Garante que closeEvent ignora o fechamento com aviso enquanto WorkerAtualizacao está rodando."""
+        fake = self._criar_fake_janela(worker_rodando=False, raw_ativo=False)
+        fake._worker_atualizacao = MagicMock()
+        fake._worker_atualizacao.isRunning.return_value = True
+        fake.processando = True
+        event = MagicMock()
+        fake_msg = MagicMock()
+
+        with patch("extrator.ui.janela_principal.QMessageBox", return_value=fake_msg):
+            JanelaHashes.closeEvent(fake, event)
+
+        event.ignore.assert_called_once()
+        event.accept.assert_not_called()
+        fake_msg.exec.assert_called_once()
+
+    def test_worker_atualizacao_emite_progresso_e_resultado_sem_bloquear_gui(self):
+        """Executa WorkerAtualizacao.run() com atualização mockada e valida emissão dos sinais de progresso e conclusão."""
+        from extrator.ui.worker import WorkerAtualizacao
+
+        def fake_exec(url, versao, on_progresso=None):
+            if on_progresso is not None:
+                on_progresso("Baixando...", True)
+            return {"status": "sucesso", "pasta_extracao": r"C:\NovaPasta", "erro": None}
+
+        worker_upd = WorkerAtualizacao("https://exemplo/release.zip", "v7.4.0")
+        msgs = []
+        resultados = []
+        worker_upd.sig_progresso.connect(msgs.append)
+        worker_upd.sig_concluido.connect(resultados.append)
+
+        with patch("extrator.ui.worker.executar_atualizacao_automatica", side_effect=fake_exec):
+            worker_upd.run()
+
+        self.assertEqual(msgs, ["Baixando..."])
+        self.assertEqual(
+            resultados,
+            [{"status": "sucesso", "pasta_extracao": r"C:\NovaPasta", "erro": None}],
+        )
+
+    def test_finalizar_atualizacao_sucesso_limpa_processando_antes_de_quit(self):
+        """Confirma que _finalizar_atualizacao_automatica zera processando e aguarda a thread antes de QApplication.quit()."""
+        fake = self._criar_fake_janela(worker_rodando=False, raw_ativo=False)
+        fake.processando = True
+        fake._worker_atualizacao = MagicMock()
+        fake.chk_modo_escuro.isChecked.return_value = False
+
+        estado_no_quit = {}
+
+        def fake_quit():
+            estado_no_quit["processando"] = fake.processando
+
+        with (
+            patch("extrator.ui.janela_principal.QMessageBox", return_value=MagicMock()),
+            patch("extrator.ui.janela_principal.os.startfile", create=True),
+            patch("extrator.ui.janela_principal.QApplication.quit", side_effect=fake_quit),
+        ):
+            JanelaHashes._finalizar_atualizacao_automatica(
+                fake,
+                {"status": "sucesso", "pasta_extracao": r"C:\NovaPasta", "erro": None},
+            )
+
+        self.assertIs(estado_no_quit.get("processando"), False)
+        fake._worker_atualizacao.wait.assert_called_once_with(2000)
 
 
 class _FakeSignal:
