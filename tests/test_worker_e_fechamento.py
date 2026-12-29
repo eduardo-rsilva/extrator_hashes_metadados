@@ -506,5 +506,48 @@ class TestCancelamentoUacERestauracaoHashes(unittest.TestCase):
         fake_cancel._restaurar_hashes_anteriores.assert_called_once()
 
 
+class TestTextEditCustodiaRastreabilidade(unittest.TestCase):
+    """Valida manutenção e invalidação de nome/hash de origem em TextEditCustodia após edições manuais."""
+
+    def test_edicao_manual_invalida_origem_e_novo_arquivo_repopula_rastreabilidade(self):
+        """Carrega arquivo de custódia, simula edição manual (invalidando origem) e recarrega um 2º arquivo."""
+        import hashlib
+        from pathlib import Path
+        import tempfile
+        from PySide6.QtWidgets import QApplication
+        from extrator.ui.widgets_custodia import TextEditCustodia
+
+        app = QApplication.instance() or QApplication([])
+        self.assertIsNotNone(app)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            arq1 = Path(tmp) / "laudo_1.txt"
+            arq1.write_text("SHA-256: " + ("A" * 64), encoding="utf-8")
+            hash1 = hashlib.sha256(arq1.read_bytes()).hexdigest().upper()
+
+            arq2 = Path(tmp) / "laudo_2.txt"
+            arq2.write_text("SHA-256: " + ("B" * 64), encoding="utf-8")
+            hash2 = hashlib.sha256(arq2.read_bytes()).hexdigest().upper()
+
+            widget = TextEditCustodia()
+            try:
+                # 1) Carregamento via arquivo mantém nome e SHA-256 do arquivo original
+                widget.carregar_arquivo(str(arq1))
+                self.assertEqual(widget.nome_arquivo_origem, "laudo_1.txt")
+                self.assertEqual(widget.hash_arquivo_origem, hash1)
+
+                # 2) Edição manual (colar/digitar/apagar) invalida a referência ao arquivo anterior
+                widget.insertPlainText("\neditado manualmente")
+                self.assertIsNone(widget.nome_arquivo_origem)
+                self.assertIsNone(widget.hash_arquivo_origem)
+
+                # 3) Carregar um 2º arquivo restaura corretamente a rastreabilidade para o novo arquivo
+                widget.carregar_arquivo(str(arq2))
+                self.assertEqual(widget.nome_arquivo_origem, "laudo_2.txt")
+                self.assertEqual(widget.hash_arquivo_origem, hash2)
+            finally:
+                widget.deleteLater()
+
+
 if __name__ == "__main__":
     unittest.main()

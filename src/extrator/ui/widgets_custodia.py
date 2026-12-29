@@ -21,6 +21,8 @@ class TextEditCustodia(QTextEdit):
 
         self.nome_arquivo_origem = None
         self.hash_arquivo_origem = None
+        self._carregando_arquivo = False
+        self.textChanged.connect(self._ao_alterar_texto_manual)
 
         # Mensagem visual em HTML adaptada para dimensões menores
         self._texto_fundo = """
@@ -123,9 +125,15 @@ class TextEditCustodia(QTextEdit):
                     "A área de Cadeia de Custódia aceita apenas UM arquivo por vez.\n\nMúltiplos arquivos, diretórios ou unidades não são suportados neste campo. Por favor, arraste o arquivo do laudo isoladamente."
                 )
 
+    def _ao_alterar_texto_manual(self):
+        """Invalida a origem registrada caso o usuário edite, apague ou substitua o texto manualmente."""
+        if not self._carregando_arquivo:
+            self.nome_arquivo_origem = None
+            self.hash_arquivo_origem = None
+
     def carregar_arquivo(self, caminho):
         """Lê o arquivo arrastado e extrai o texto de forma nativa e segura."""
-        self.nome_arquivo_origem = os.path.basename(caminho)
+        nome_origem = os.path.basename(caminho)
 
         # --- CÁLCULO DO HASH (SHA-256) DO ARQUIVO DE REFERÊNCIA ---
         try:
@@ -133,17 +141,24 @@ class TextEditCustodia(QTextEdit):
             with open(obter_caminho_io_windows(caminho), 'rb') as f_hash:
                 while chunk := f_hash.read(65536):
                     sha256_ref.update(chunk)
-            self.hash_arquivo_origem = sha256_ref.hexdigest().upper()
+            hash_origem = sha256_ref.hexdigest().upper()
         except Exception:
-            self.hash_arquivo_origem = "[Erro ao calcular hash]"
+            hash_origem = "[Erro ao calcular hash]"
 
+        self._carregando_arquivo = True
         try:
             texto_extraido = extrair_texto_arquivo_referencia(caminho)
+            self.nome_arquivo_origem = nome_origem
+            self.hash_arquivo_origem = hash_origem
             self.setPlainText(texto_extraido)
             # Imprime no console (se aberto) que o carregamento foi bem sucedido
-            print(f"Relatório carregado: {os.path.basename(caminho)}")
+            print(f"Relatório carregado: {nome_origem}")
         except Exception as e:
+            self.nome_arquivo_origem = None
+            self.hash_arquivo_origem = None
             self.setPlainText(f"Erro inesperado ao ler o arquivo de referência: {str(e)}")
+        finally:
+            self._carregando_arquivo = False
 
     def clear(self):
         """Sobrescreve a limpeza para esquecer o nome e o hash do arquivo quando o botão Limpar for clicado."""
