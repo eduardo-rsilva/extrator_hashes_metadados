@@ -165,6 +165,12 @@ def iniciar_checagem_atualizacoes(
                         False,
                         f"Você já está utilizando a versão mais recente do {NOME_APP} (v.{VERSAO_APP}).",
                     )
+            else:
+                if manual and on_resultado_manual is not None:
+                    on_resultado_manual(
+                        False,
+                        "Não foi possível interpretar o número de versão publicado no GitHub.",
+                    )
 
         except Exception as e:
             if manual and on_resultado_manual is not None:

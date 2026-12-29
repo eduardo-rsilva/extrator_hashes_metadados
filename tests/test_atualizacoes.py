@@ -13,6 +13,7 @@ import tests  # noqa: F401 - garante src/ em sys.path
 from extrator.atualizacoes import (
     executar_atualizacao_automatica,
     formatar_nome_pasta_atualizacao,
+    iniciar_checagem_atualizacoes,
 )
 
 
@@ -203,6 +204,31 @@ class TestAtualizacoesSideBySide(unittest.TestCase):
 
             self.assertEqual(res_timeout["status"], "erro_geral")
             self.assertFalse((pasta_temp / "extrator_update_7.4.1.zip").exists())
+
+    def test_checagem_manual_tag_remota_invalida_chama_callback_sem_travar(self):
+        """Simula resposta da API do GitHub com tag sem X.Y.Z e garante disparo de on_resultado_manual(False, ...)."""
+        import json
+
+        payload_json = json.dumps(
+            {"tag_name": "release-sem-semver", "html_url": "https://exemplo/releases", "body": "", "assets": []}
+        ).encode("utf-8")
+
+        recebidos = []
+        with patch(
+            "extrator.atualizacoes.urllib.request.urlopen",
+            return_value=_FakeHttpResponse(payload_json),
+        ):
+            t = iniciar_checagem_atualizacoes(
+                manual=True,
+                on_atualizacao=lambda *args: recebidos.append(("atualizacao", args)),
+                on_resultado_manual=lambda tem_nova, msg: recebidos.append(("manual", tem_nova, msg)),
+            )
+            t.join(timeout=5)
+
+        self.assertEqual(len(recebidos), 1)
+        self.assertEqual(recebidos[0][0], "manual")
+        self.assertFalse(recebidos[0][1])
+        self.assertIn("Não foi possível interpretar", recebidos[0][2])
 
 
 if __name__ == "__main__":
