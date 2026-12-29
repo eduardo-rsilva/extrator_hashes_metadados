@@ -193,6 +193,28 @@ class TestAquisicaoUtilitarios(unittest.TestCase):
         self.assertIn("PD_9", lock_path)
         fake_file.close.assert_called_once()
 
+    def test_volume_to_physical_drives_usa_acesso_query_zero_e_resolve_c_sem_elevacao(self):
+        """Garante abertura com dwDesiredAccess=0 em volume_to_physical_drives e resolução real de \\\\.\\C: sem UAC."""
+        import os
+        from extrator.aquisicao.win32_raw import (
+            _raw_lock_key_from_device,
+            open_device_query,
+            volume_to_physical_drives,
+        )
+
+        with patch("extrator.aquisicao.win32_raw.CreateFileW", return_value=123) as mock_cf:
+            h = open_device_query(r"\\.\C:")
+        self.assertEqual(h, 123)
+        self.assertEqual(mock_cf.call_args.args[1], 0)
+
+        if os.name == "nt":
+            so_drive = os.environ.get("SystemDrive", "C:").rstrip("\\/")
+            vol_so = rf"\\.\{so_drive}"
+            discos = volume_to_physical_drives(vol_so)
+            self.assertTrue(len(discos) >= 1 and all(isinstance(d, int) and d >= 0 for d in discos))
+            chaves_lock = _raw_lock_key_from_device(vol_so)
+            self.assertTrue(all(k.startswith("PD_") for k in chaves_lock))
+
 
 class TestArquiteturaEDag(unittest.TestCase):
     """Valida regras de arquitetura em camadas (DAG) e ausência de acoplamento indevido com a GUI."""

@@ -204,6 +204,24 @@ def traduzir_erro_windows(err_code: int, operacao: str) -> str:
     return f"Falha na operação '{operacao}' (Código OS: {err_code}) -> {descricao}"
 
 
+def open_device_query(device_path: str) -> int:
+    """Abre um volume/dispositivo com dwDesiredAccess=0 (somente consulta de metadados, sem exigir UAC)."""
+    h = CreateFileW(
+        device_path,
+        0,
+        FILE_SHARE_READ | FILE_SHARE_WRITE,
+        None,
+        OPEN_EXISTING,
+        0,
+        None
+    )
+    if h == INVALID_HANDLE_VALUE:
+        err = ctypes.get_last_error()
+        msg = traduzir_erro_windows(err, "CreateFileW (Consultar Unidade)")
+        raise RuntimeError(f"Erro ao tentar consultar: {device_path}\n{msg}")
+    return h
+
+
 def open_device_readonly(device_path: str) -> int:
     h = CreateFileW(
         device_path,
@@ -246,7 +264,8 @@ def obter_tamanho_dispositivo_seguro(device_path: str) -> int:
 
 # noinspection PyTypeChecker
 def volume_to_physical_drives(volume_device: str) -> list[int]:
-    h = open_device_readonly(volume_device)
+    """Mapeia um volume lógico (ex.: ``\\\\.\\C:``) para seus discos físicos sem exigir elevação UAC."""
+    h = open_device_query(volume_device)
     try:
         buf_size = 4096
         buf = ctypes.create_string_buffer(buf_size)
