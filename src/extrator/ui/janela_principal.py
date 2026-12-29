@@ -3169,6 +3169,25 @@ class JanelaHashes(UiClassicaMixin, UiModernaMixin, QWidget):
                         self.worker.terminate()
                         self.worker.wait(2000)
 
+            # Restaura o estado da interface imediatamente após cancelar o processamento para evitar
+            # travamento definitivo caso o usuário desista de fechar no aviso do Write-Blocker abaixo
+            if hasattr(self, '_fechar_monitor_raw'):
+                self._fechar_monitor_raw()
+            if raw_ativo and hasattr(self, '_desativar_modo_admin_visual'):
+                self._desativar_modo_admin_visual()
+            if hasattr(self, 'btn_cancelar'):
+                self.btn_cancelar.setText("CANCELAR PROCESSAMENTO")
+                self.btn_cancelar.setEnabled(False)
+            if hasattr(self, 'lbl_progresso_arquivo'):
+                self.lbl_progresso_arquivo.setText("Progresso do Arquivo Atual: Cancelado")
+            if hasattr(self, 'lbl_progresso_total'):
+                self.lbl_progresso_total.setText("Progresso Total (Arquivos): Cancelado")
+            if hasattr(self, 'destravar_interface'):
+                self.destravar_interface()
+            if hasattr(self, '_restaurar_hashes_anteriores'):
+                self._restaurar_hashes_anteriores()
+            self._raw_cancel_flag = None
+
         # ==========================================================
         # 1. VERIFICAÇÃO DO WRITE-BLOCKER ANTES DE FECHAR
         # ==========================================================

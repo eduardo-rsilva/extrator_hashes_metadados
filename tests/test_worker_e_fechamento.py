@@ -189,6 +189,38 @@ class TestCloseEventProcessamentoAtivo(unittest.TestCase):
         fake.worker.wait.assert_not_called()
         event.accept.assert_called_once()
 
+    def test_close_event_restaura_interface_quando_cancela_processamento_e_desiste_no_write_blocker(self):
+        """Confirma destravamento da GUI, saída do Modo Admin e restauração de hashes ao desistir no aviso do Write-Blocker."""
+        fake = self._criar_fake_janela(worker_rodando=False, raw_ativo=True)
+        fake._verificar_status_wb.return_value = True
+        fake.chk_modo_escuro.isChecked.return_value = False
+        event = MagicMock()
+
+        # 1º diálogo (Processamento em Andamento): escolhe "Cancelar processamento e fechar"
+        btn_canc_proc, btn_cont_proc = object(), object()
+        msg_proc = MagicMock()
+        msg_proc.addButton.side_effect = [btn_canc_proc, btn_cont_proc]
+        msg_proc.clickedButton.return_value = btn_canc_proc
+
+        # 2º diálogo (Write-Blocker Ativo): escolhe "Cancelar fechamento do programa"
+        btn_desbloq, btn_manter, btn_canc_wb = object(), object(), object()
+        msg_wb = MagicMock()
+        msg_wb.addButton.side_effect = [btn_desbloq, btn_manter, btn_canc_wb]
+        msg_wb.clickedButton.return_value = btn_canc_wb
+
+        with patch("extrator.ui.janela_principal.QMessageBox", side_effect=[msg_proc, msg_wb]):
+            JanelaHashes.closeEvent(fake, event)
+
+        event.ignore.assert_called_once()
+        event.accept.assert_not_called()
+        fake._fechar_monitor_raw.assert_called_once()
+        fake._desativar_modo_admin_visual.assert_called_once()
+        fake.destravar_interface.assert_called_once()
+        fake._restaurar_hashes_anteriores.assert_called_once()
+        fake.btn_cancelar.setText.assert_called_with("CANCELAR PROCESSAMENTO")
+        fake.btn_cancelar.setEnabled.assert_called_with(False)
+        self.assertIsNone(fake._raw_cancel_flag)
+
     def test_close_event_impede_fechamento_durante_aquisicao_e01_ativa(self):
         """Garante que closeEvent ignora o fechamento com aviso enquanto ewfacquire/ewfverify está ativo."""
         fake = self._criar_fake_janela(worker_rodando=False, raw_ativo=False)
