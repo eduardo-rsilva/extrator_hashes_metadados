@@ -17,7 +17,10 @@ from extrator.constantes import VERSAO_APP
 
 
 class TestAuditoriaFonte(unittest.TestCase):
+    """Valida determinismo do manifesto SHA-256 e integridade ponta a ponta do ZIP de auditoria."""
+
     def test_determinismo_manifesto_e_exclusoes(self):
+        """Garante manifesto SHA-256 determinístico, ordenado, em LF sem BOM e excluindo hash_fonte.py, tests e cache."""
         r1 = calcular_manifesto_fontes(SRC_DIR)
         r2 = calcular_manifesto_fontes(SRC_DIR)
 
@@ -44,6 +47,7 @@ class TestAuditoriaFonte(unittest.TestCase):
         self.assertEqual(coletados, chaves)
 
     def test_zip_auditoria_ponta_a_ponta(self):
+        """Gera e extrai o ZIP de auditoria conferindo o hash raiz do manifesto, cada .py extraído e o LEIA-ME."""
         hash_raiz_esp, hashes_esp, _, _ = calcular_manifesto_fontes(SRC_DIR)
 
         with tempfile.TemporaryDirectory() as tmp:

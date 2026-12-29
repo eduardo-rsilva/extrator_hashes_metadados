@@ -56,7 +56,10 @@ class _FakeRawDevice:
 
 
 class TestRawEngineFallbackBadBlocks(unittest.TestCase):
+    """Valida a recuperação setor-a-setor do motor RAW em bad blocks, mídia óptica, restos e cancelamento."""
+
     def test_bad_block_ultimo_setor_do_chunk_reposiciona_ponteiro_e_preserva_demais_dados(self):
+        """Simula bad block no último setor de 512 B do 1º chunk, confirma zero-padding exato e leitura do 2º chunk."""
         # 2 chunks de 4096 B; bad block exatamente no último setor do 1º chunk (3584..4095)
         dados = bytes((i % 251) + 1 for i in range(8192))
         bad_range = (3584, 4096)
@@ -94,6 +97,7 @@ class TestRawEngineFallbackBadBlocks(unittest.TestCase):
             mock_close.assert_called_once_with(101)
 
     def test_midia_optica_usa_setor_2048_bytes_no_fallback_de_bad_blocks(self):
+        """Simula CD/DVD exigindo alinhamento de 2048 B e valida que o fallback nunca usa 512 B e isola só o setor ruim."""
         # Mídia óptica de 8192 B exigindo leituras múltiplas de 2048 B; bad block no 2º setor óptico (2048..4095)
         dados = bytes(((i * 7) % 251) + 1 for i in range(8192))
         bad_range = (2048, 4096)
@@ -133,7 +137,8 @@ class TestRawEngineFallbackBadBlocks(unittest.TestCase):
             mock_close.assert_called_once_with(202)
 
     def test_cancelamento_interrompe_imediatamente_dentro_do_loop_de_bad_blocks(self):
-        # Chunk de 4096 B (8 setores de 512 B) todo danificado; flag de cancelamento aparece após o 2º setor
+        """Cria CANCELAR.flag durante o fallback e garante interrupção imediata no 2º setor, sem ler o bloco inteiro."""
+        # Chunk de 4096 B (8 setores de 512 B) inteiramente danificado; flag de cancelamento aparece após o 2º setor
         dados = b"\xAA" * 8192
         dev = _FakeRawDevice(dados, bad_ranges=[(0, 4096)])
         tempo_atual = [100.0]
@@ -177,6 +182,7 @@ class TestRawEngineFallbackBadBlocks(unittest.TestCase):
             mock_close.assert_called_once_with(303)
 
     def test_resto_nao_multiplo_de_512_nao_e_truncado_no_fallback(self):
+        """Simula dispositivo de 1200 B (512+512+176) com bad block no 2º setor e garante preservação dos 176 B finais."""
         # Tamanho total = 1200 B (512 + 512 + 176); bad block no 2º setor (512..1023), resto de 176 B íntegro
         dados = bytes(((i * 13) % 251) + 1 for i in range(1200))
         bad_range = (512, 1024)

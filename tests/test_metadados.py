@@ -27,7 +27,10 @@ def _criar_docx_minimo(destino: Path, autor: str = "Perito Teste", titulo: str =
 
 
 class TestExtensaoOriginalMetadados(unittest.TestCase):
+    """Valida detecção da extensão original sem truncamento DOS 8.3 e tratamento de arquivos sem extensão."""
+
     def test_docx_com_caminho_curto_8dot3_nao_gera_falso_positivo_nem_cai_em_ole(self):
+        """Simula .docx truncado para ~1.DOC pelo 8.3 e garante ausência de falso alerta e leitura XML correta."""
         with tempfile.TemporaryDirectory() as tmp:
             arq_real = Path(tmp) / "Relatorio_Pericial_2026.docx"
             _criar_docx_minimo(arq_real, autor="Eduardo Silva", titulo="Exame Forense")
@@ -59,6 +62,7 @@ class TestExtensaoOriginalMetadados(unittest.TestCase):
                     self.assertIn("Título Interno (Office): Exame Forense", relatorio)
 
     def test_jpeg_com_caminho_curto_8dot3_jpe_nao_dispara_alerta_falso(self):
+        """Simula .jpeg truncado para ~1.JPE pelo 8.3 e confirma que não dispara falso alerta de adulteração."""
         with tempfile.TemporaryDirectory() as tmp:
             arq_real = Path(tmp) / "Evidencia_Foto_01.jpeg"
             arq_real.write_bytes(b"\xff\xd8\xff\xe0" + b"\x00" * 16)
@@ -84,6 +88,7 @@ class TestExtensaoOriginalMetadados(unittest.TestCase):
             self.assertNotIn("ADULTERAÇÃO DE EXTENSÃO", relatorio)
 
     def test_arquivo_sem_extensao_em_pasta_com_ponto_nao_confunde_pasta_como_extensao(self):
+        """Garante que arquivo sem extensão dentro de pasta com ponto (caso.2026) exibe '(sem extensão)' no alerta."""
         with tempfile.TemporaryDirectory() as tmp:
             pasta = Path(tmp) / "caso.2026"
             pasta.mkdir(parents=True, exist_ok=True)
@@ -104,6 +109,7 @@ class TestExtensaoOriginalMetadados(unittest.TestCase):
             self.assertNotIn("caso.2026", relatorio)
 
     def test_docx_real_em_disco_sem_mock_de_caminho_curto(self):
+        """Valida ponta a ponta um .docx real em subpasta acentuada usando o obter_caminho_curto_dos real do SO."""
         with tempfile.TemporaryDirectory() as tmp:
             pasta = Path(tmp) / "Pasta_Acentuação_Perícia"
             pasta.mkdir(parents=True, exist_ok=True)
@@ -124,7 +130,10 @@ class TestExtensaoOriginalMetadados(unittest.TestCase):
 
 
 class TestFechamentoHandlesMetadados(unittest.TestCase):
+    """Garante liberação determinística de handles/mmap em pefile, extract_msg e OpenCV mesmo sob exceção."""
+
     def test_pefile_close_chamado_em_sucesso_e_em_excecao(self):
+        """Verifica que pe.close() é invocado tanto na leitura normal quanto quando ocorre falha nos metadados PE."""
         with tempfile.TemporaryDirectory() as tmp:
             arq_exe = Path(tmp) / "teste.exe"
             arq_exe.write_bytes(b"MZ" + b"\x00" * 64)
@@ -169,6 +178,7 @@ class TestFechamentoHandlesMetadados(unittest.TestCase):
             fake_pe_err.close.assert_called_once()
 
     def test_extract_msg_close_chamado_mesmo_quando_leitura_lanca_excecao(self):
+        """Verifica que msg.close() é chamado no finally mesmo quando a leitura de um .msg corrompido lança erro."""
         with tempfile.TemporaryDirectory() as tmp:
             arq_msg = Path(tmp) / "email.msg"
             arq_msg.write_bytes(b"\xd0\xcf\x11\xe0" + b"\x00" * 32)
@@ -192,6 +202,7 @@ class TestFechamentoHandlesMetadados(unittest.TestCase):
             fake_msg.close.assert_called_once()
 
     def test_cv2_release_chamado_mesmo_quando_get_lanca_excecao(self):
+        """Verifica que cap.release() é chamado no finally mesmo quando OpenCV falha ao ler propriedades do vídeo."""
         with tempfile.TemporaryDirectory() as tmp:
             arq_vid = Path(tmp) / "video.mp4"
             arq_vid.write_bytes(b"\x00" * 32)

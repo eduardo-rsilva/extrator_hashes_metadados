@@ -11,7 +11,10 @@ from extrator.ui.worker import WorkerExtracao
 
 
 class TestWorkerCancelamento(unittest.TestCase):
+    """Valida o cancelamento cooperativo do WorkerExtracao sem travamento em espera de nuvem."""
+
     def test_solicitar_cancelamento_destrava_nuvem_event_sem_deadlock(self):
+        """Garante que solicitar_cancelamento() libera nuvem_event.wait() imediatamente sem deadlock na QThread."""
         worker = WorkerExtracao(
             lista_arquivos=[],
             info_drive=None,
@@ -40,6 +43,8 @@ class TestWorkerCancelamento(unittest.TestCase):
 
 
 class TestCloseEventProcessamentoAtivo(unittest.TestCase):
+    """Valida a proteção de encerramento em JanelaHashes.closeEvent quando há extração ou RAW ativos."""
+
     def _criar_fake_janela(self, *, worker_rodando: bool, raw_ativo: bool):
         fake = MagicMock()
         fake.processando = worker_rodando or raw_ativo
@@ -69,6 +74,7 @@ class TestCloseEventProcessamentoAtivo(unittest.TestCase):
         return fake
 
     def test_close_event_ignora_fechamento_quando_usuario_escolhe_continuar(self):
+        """Confirma que o fechamento é cancelado (event.ignore) e nada é interrompido ao escolher 'Continuar'."""
         fake = self._criar_fake_janela(worker_rodando=True, raw_ativo=False)
         event = MagicMock()
 
@@ -87,6 +93,7 @@ class TestCloseEventProcessamentoAtivo(unittest.TestCase):
         fake.worker.wait.assert_not_called()
 
     def test_close_event_cancela_worker_e_aguarda_termino_ao_confirmar_fechamento(self):
+        """Confirma cancelamento, parada de timers e espera limpa da QThread (worker.wait) antes de fechar a janela."""
         fake = self._criar_fake_janela(worker_rodando=True, raw_ativo=False)
         event = MagicMock()
 
@@ -107,6 +114,7 @@ class TestCloseEventProcessamentoAtivo(unittest.TestCase):
         event.ignore.assert_not_called()
 
     def test_close_event_cancela_raw_e_para_raw_timer_ao_confirmar_fechamento(self):
+        """Confirma que confirmar fechamento com RAW ativo aciona acao_cancelar() (flag) e para o _raw_timer."""
         fake = self._criar_fake_janela(worker_rodando=False, raw_ativo=True)
         event = MagicMock()
 
@@ -144,7 +152,10 @@ class _FakeSignal:
 
 
 class TestDialogoSobreDesconexaoSinal(unittest.TestCase):
+    """Valida desconexão segura do sinal de atualização manual ao encerrar o diálogo Sobre."""
+
     def test_desconecta_sinal_atualizacao_manual_ao_fechar_dialogo_sobre(self):
+        """Confirma desconexão do slot ao fechar Sobre e que sinais tardios (ex.: timeout de rede) não causam crash."""
         from PySide6.QtWidgets import QApplication, QDialog
         from extrator.ui.dialogos import exibir_dialogo_sobre
 

@@ -23,7 +23,10 @@ KML_NS = {"kml": "http://www.opengis.net/kml/2.2"}
 
 
 class TestExportacaoCsvNfe(unittest.TestCase):
+    """Valida os mapas fiscais centralizados e a exportação de NF-e para CSV compatível com Excel."""
+
     def test_mapas_fiscais_centralizados_e_consistentes(self):
+        """Confirma consistência das 27 UFs e modelos SEFAZ e garante reuso direto sem duplicação em csv_nfe."""
         self.assertEqual(len(constantes.MAPA_UF), 27)
         self.assertEqual(constantes.MAPA_UF["35"], "São Paulo (SP)")
         self.assertEqual(constantes.MAPA_UF["53"], "Distrito Federal (DF)")
@@ -41,6 +44,7 @@ class TestExportacaoCsvNfe(unittest.TestCase):
         self.assertIs(csv_nfe.MAPA_MODELO, constantes.MAPA_MODELO)
 
     def test_csv_nfe_bom_cabecalho_e_linha_sintetica(self):
+        """Gera CSV de NF-e e valida BOM UTF-8, separador ';', cabeçalho, decodificação de chave e preservação de zeros."""
         chave_44 = "35260311222333000181550010000012341123456789"
         notas = [
             {
@@ -89,6 +93,8 @@ class TestExportacaoCsvNfe(unittest.TestCase):
 
 
 class TestExportacaoKml(unittest.TestCase):
+    """Valida ordenação espacial de perímetro e geração de arquivos KML (pontos e polígono) com escape XML."""
+
     def setUp(self):
         self.dados = {
             "caso": "Operação A & B <Teste> \"Aspas\" 'Simples'",
@@ -109,6 +115,7 @@ class TestExportacaoKml(unittest.TestCase):
             self.assertNotIn(padrao, xml_raw, f"Duplo escape detectado: {padrao}")
 
     def test_ordenacao_angular_perimetro(self):
+        """Verifica que vértices embaralhados são ordenados angularmente ao redor do centróide sem cruzar arestas."""
         # Vértices de um quadrado centrados em (0, 0) em ordem embaralhada
         pontos_desordenados = [(1.0, 1.0), (-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0)]
         ordenados = ordenar_pontos_perimetro(pontos_desordenados)
@@ -116,6 +123,7 @@ class TestExportacaoKml(unittest.TestCase):
         self.assertEqual(angulos, sorted(angulos))
 
     def test_kml_pontos_escape_xml_e_parse(self):
+        """Gera KML de pontos com caracteres XML especiais (&, <, >, aspas) e confirma XML válido sem duplo escape."""
         with tempfile.TemporaryDirectory() as tmp:
             destino = Path(tmp) / "pontos.kml"
             salvar_kml_pontos(str(destino), self.coordenadas, self.dados)
@@ -143,6 +151,7 @@ class TestExportacaoKml(unittest.TestCase):
             self.assertEqual(val_caminho.text, self.caminho_evidencia)
 
     def test_kml_poligono_escape_xml_e_parse(self):
+        """Gera KML de polígono com metadados escapados e confirma XML válido com anel fechado (início == fim)."""
         with tempfile.TemporaryDirectory() as tmp:
             destino = Path(tmp) / "poligono.kml"
             pontos = extrair_pontos_unicos(self.coordenadas)

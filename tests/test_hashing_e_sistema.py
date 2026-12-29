@@ -40,11 +40,15 @@ def _calcular_digests_referencia(dados: bytes) -> dict[str, str]:
 
 
 class TestHashing(unittest.TestCase):
+    """Valida parsing de algoritmos, cálculo de hashes (CRC32 a SHA-512) e detecção de arquivos vazios."""
+
     def test_parse_algos_csv(self):
+        """Verifica limpeza de espaços, padronização em maiúsculas e descarte de entradas vazias no CSV de algoritmos."""
         self.assertEqual(parse_algos_csv(" md5, sha-256 , ,crc32 "), ["MD5", "SHA-256", "CRC32"])
         self.assertEqual(parse_algos_csv(""), [])
 
     def test_init_e_finalize_hashes_vazio_e_abc(self):
+        """Compara init_hash_objects + finalize_hashes contra digests de referência para payload vazio e b'abc'."""
         for payload in (b"", b"abc"):
             with self.subTest(payload=payload):
                 objs = init_hash_objects(TODOS_ALGOS)
@@ -57,6 +61,7 @@ class TestHashing(unittest.TestCase):
                 self.assertEqual(finalize_hashes(objs), _calcular_digests_referencia(payload))
 
     def test_hashes_arquivo_vazio_e_detectar_arquivo_vazio(self):
+        """Garante imutabilidade de HASHES_ARQUIVO_VAZIO e impede falso positivo em arquivos não vazios com CRC32 zero."""
         self.assertIsInstance(HASHES_ARQUIVO_VAZIO, MappingProxyType)
         self.assertEqual(dict(HASHES_ARQUIVO_VAZIO), _calcular_digests_referencia(b""))
 
@@ -74,7 +79,10 @@ class TestHashing(unittest.TestCase):
 
 
 class TestSistemaWindows(unittest.TestCase):
+    """Valida formatação de bytes, listagem de discos físicos (PowerShell/WMIC) e contrato Win32 de volume."""
+
     def test_formatar_bytes_dinamico(self):
+        """Confirma conversão dinâmica para B, KB, MB e GB com vírgula decimal no padrão brasileiro."""
         self.assertEqual(formatar_bytes_dinamico(0), "0 B")
         self.assertEqual(formatar_bytes_dinamico(512), "512,00 B")
         self.assertEqual(formatar_bytes_dinamico(1024), "1,00 KB")
@@ -82,6 +90,7 @@ class TestSistemaWindows(unittest.TestCase):
         self.assertEqual(formatar_bytes_dinamico(2 * 1024**3), "2,00 GB")
 
     def test_listar_discos_powershell_unico_dict_json(self):
+        """Valida parsing quando Get-CimInstance retorna um único objeto JSON (dict) para máquinas com 1 disco."""
         payload = {
             "DeviceID": r"\\.\PHYSICALDRIVE0",
             "Model": "NVMe Samsung SSD 980 PRO 1TB",
@@ -107,6 +116,7 @@ class TestSistemaWindows(unittest.TestCase):
         )
 
     def test_listar_discos_powershell_multiplos_lista_json(self):
+        """Valida parsing quando Get-CimInstance retorna uma lista JSON com múltiplos discos físicos."""
         payload = [
             {"DeviceID": r"\\.\PHYSICALDRIVE0", "Model": "SSD Interno", "Size": 512110190592},
             {"DeviceID": r"\\.\PHYSICALDRIVE1", "Model": "SanDisk USB", "Size": 31004295168},
@@ -123,6 +133,7 @@ class TestSistemaWindows(unittest.TestCase):
         self.assertEqual(discos[1]["model"], "SanDisk USB")
 
     def test_listar_discos_fallback_wmic(self):
+        """Confirma acionamento automático do fallback WMIC quando o comando PowerShell falha."""
         ps_fail = subprocess.CompletedProcess(
             args=["powershell"], returncode=1, stdout="", stderr="blocked"
         )
@@ -154,6 +165,7 @@ class TestSistemaWindows(unittest.TestCase):
         )
 
     def test_listar_discos_ambos_indisponiveis_sem_excecao(self):
+        """Garante retorno de lista vazia sem lançar exceção quando nem PowerShell nem WMIC estão disponíveis."""
         with patch(
             "extrator.forense.sistema_windows.subprocess.run",
             side_effect=[FileNotFoundError("powershell"), FileNotFoundError("wmic")],
@@ -164,6 +176,7 @@ class TestSistemaWindows(unittest.TestCase):
         self.assertEqual(discos, [])
 
     def test_obter_info_volume_passa_tamanho_em_wchars_nao_em_bytes(self):
+        """Valida que GetVolumeInformationW recebe o tamanho dos buffers em WCHARs (len) e não em bytes (sizeof)."""
         chamadas = {}
 
         def fake_get_vol_info(
@@ -215,6 +228,7 @@ class TestSistemaWindows(unittest.TestCase):
 
     @unittest.skipUnless(os.name == "nt", "Teste Win32 real apenas no Windows")
     def test_obter_info_volume_real_no_drive_sistema(self):
+        """Executa obter_info_volume() contra o drive real do sistema e valida unidade, serial XXXX-XXXX e FS."""
         drive_so = os.environ.get("SystemDrive", "C:") + "\\"
         info = obter_info_volume(drive_so)
         self.assertIsNotNone(info)

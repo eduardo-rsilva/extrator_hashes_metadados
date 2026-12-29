@@ -18,7 +18,10 @@ from extrator.forense.metadados import (
 
 
 class TestExiftoolHelper(unittest.TestCase):
+    """Valida a montagem de comandos, tratamento de erros e timeouts do helper _executar_exiftool."""
+
     def test_montagem_comando_flags_padrao_e_creationflags(self):
+        """Confirma que _executar_exiftool envia as flags forenses padrão, UTF-8, timeout e CREATE_NO_WINDOW."""
         payload = [{"SourceFile": "C:/EVIDEN~1/FOTO~1.JPG", "EXIF:Model": "Canon EOS"}]
         fake_proc = subprocess.CompletedProcess(
             args=["exiftool"],
@@ -48,6 +51,7 @@ class TestExiftoolHelper(unittest.TestCase):
         self.assertEqual(kwargs["creationflags"], 0x08000000 if os.name == "nt" else 0)
 
     def test_args_customizados(self):
+        """Verifica que flags customizadas passadas em args substituem as flags padrão na chamada do ExifTool."""
         fake_proc = subprocess.CompletedProcess(
             args=["exiftool"], returncode=0, stdout='[{"File:FileType": "JPEG"}]', stderr=""
         )
@@ -59,6 +63,7 @@ class TestExiftoolHelper(unittest.TestCase):
         self.assertEqual(mock_run.call_args.kwargs["timeout"], 10)
 
     def test_returncode_nao_zero_ou_lista_vazia_retorna_none(self):
+        """Assegura retorno None quando o ExifTool encerra com erro (returncode != 0) ou devolve JSON vazio []."""
         proc_erro = subprocess.CompletedProcess(args=["exiftool"], returncode=1, stdout="", stderr="err")
         with patch("extrator.forense.metadados.subprocess.run", return_value=proc_erro):
             self.assertIsNone(_executar_exiftool("exiftool.exe", "arq.jpg"))
@@ -68,6 +73,7 @@ class TestExiftoolHelper(unittest.TestCase):
             self.assertIsNone(_executar_exiftool("exiftool.exe", "arq.jpg"))
 
     def test_propaga_timeout_expired(self):
+        """Confirma que TimeoutExpired do subprocesso é propagada para o chamador emitir orientação pericial."""
         with patch(
             "extrator.forense.metadados.subprocess.run",
             side_effect=subprocess.TimeoutExpired(cmd="exiftool.exe", timeout=15),
@@ -76,6 +82,7 @@ class TestExiftoolHelper(unittest.TestCase):
                 _executar_exiftool("exiftool.exe", "video.mp4", timeout=15)
 
     def test_propaga_erro_execucao_e_json_invalido(self):
+        """Garante propagação de FileNotFoundError (binário ausente) e JSONDecodeError (saída corrompida)."""
         with patch(
             "extrator.forense.metadados.subprocess.run",
             side_effect=FileNotFoundError("exiftool.exe"),
@@ -91,6 +98,7 @@ class TestExiftoolHelper(unittest.TestCase):
                 _executar_exiftool("exiftool.exe", "arq.jpg")
 
     def test_integracao_timeout_video_usa_timeout_20_e_preserva_nome_original(self):
+        """Simula timeout de vídeo no ExifTool e verifica uso de timeout=20s e nome original acentuado no aviso."""
         with tempfile.TemporaryDirectory() as tmp:
             pasta = Path(tmp) / "Pasta_Com_Acentuação_Teste"
             pasta.mkdir(parents=True, exist_ok=True)

@@ -38,7 +38,10 @@ def _gerar_zip_em_memoria(arquivos: dict[str, bytes]) -> bytes:
 
 
 class TestAtualizacoesSideBySide(unittest.TestCase):
+    """Valida a atualização automática side-by-side e a limpeza de artefatos em cenários de falha."""
+
     def test_formatar_nome_pasta_atualizacao(self):
+        """Verifica a limpeza de prefixos 'v'/'v.' e a montagem do nome padrão da pasta da nova versão."""
         self.assertEqual(
             formatar_nome_pasta_atualizacao("v7.4.0"),
             ("7.4.0", "Extrator_ERS-IC-SP-NIC_v7.4.0"),
@@ -49,6 +52,7 @@ class TestAtualizacoesSideBySide(unittest.TestCase):
         )
 
     def test_sucesso_extrai_side_by_side_migra_config_e_apaga_zip_temp(self):
+        """Simula atualização bem-sucedida: extrai na pasta irmã, migra config.dat e apaga o ZIP temporário."""
         zip_bytes = _gerar_zip_em_memoria({"extrator.exe": b"BINARIO_NOVO"})
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -75,6 +79,7 @@ class TestAtualizacoesSideBySide(unittest.TestCase):
             self.assertFalse((pasta_temp / "extrator_update_7.4.0.zip").exists())
 
     def test_erro_extracao_limpa_zip_temp_e_pasta_parcialmente_extraida(self):
+        """Simula falha durante extractall e garante remoção do ZIP em Temp e da pasta parcialmente extraída."""
         zip_bytes = _gerar_zip_em_memoria({"ok.txt": b"parte1", "quebrado.dll": b"parte2"})
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -105,6 +110,7 @@ class TestAtualizacoesSideBySide(unittest.TestCase):
             self.assertFalse(nova_pasta.exists(), "Pasta parcialmente extraída permaneceu no disco")
 
     def test_erro_preparar_dir_limpa_zip_temp_e_preserva_pasta_bloqueada(self):
+        """Simula pasta destino bloqueada (rmtree falha): apaga o ZIP em Temp e preserva a pasta existente intacta."""
         zip_bytes = _gerar_zip_em_memoria({"extrator.exe": b"BINARIO"})
 
         with tempfile.TemporaryDirectory() as tmp:

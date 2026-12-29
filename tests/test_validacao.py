@@ -42,6 +42,8 @@ def _gerar_chave_nfe_valida(
 
 
 class TestValidadorCustodia(unittest.TestCase):
+    """Valida agrupamento de blocos criptográficos, detecção de divergências e cura de hashes partidos em PDF."""
+
     def setUp(self):
         self.md5_a = hashlib.md5(b"evidencia A").hexdigest().upper()
         self.sha256_a = hashlib.sha256(b"evidencia A").hexdigest().upper()
@@ -58,6 +60,7 @@ class TestValidadorCustodia(unittest.TestCase):
         )
 
     def test_bloco_valido(self):
+        """Confirma status CONFERE (1) quando os hashes calculados batem integralmente com um bloco da custódia."""
         val = ValidadorCustodia(self.texto_ref)
         self.assertEqual(len(val.blocos), 2)
 
@@ -70,6 +73,7 @@ class TestValidadorCustodia(unittest.TestCase):
         self.assertIn("CONFERE", msg_raw)
 
     def test_divergencia_parcial(self):
+        """Valida ALERTA PARCIAL (4 em arquivo, 2 em RAW) quando um algoritmo confere mas outro diverge no bloco."""
         val = ValidadorCustodia(self.texto_ref)
         status, msg = val.validar("foto1.jpg", {"MD5": self.md5_a, "SHA-256": self.sha256_b})
         self.assertEqual(status, 4)
@@ -80,6 +84,7 @@ class TestValidadorCustodia(unittest.TestCase):
         self.assertIn("ALERTA PARCIAL", msg_raw)
 
     def test_divergencia_total_e_crc32_ignorado(self):
+        """Confirma DIVERGÊNCIA (3) para hashes ausentes na relação e garante que CRC32 é ignorado na custódia."""
         val = ValidadorCustodia(self.texto_ref)
         status, _ = val.validar("desconhecido.bin", {"MD5": "0" * 32})
         self.assertEqual(status, 3)
@@ -88,6 +93,7 @@ class TestValidadorCustodia(unittest.TestCase):
         self.assertEqual(status_crc, 3)
 
     def test_reunir_hashes_quebrados_pdf(self):
+        """Verifica junção de SHA-256/SHA-512 partidos por quebra de linha/caracteres invisíveis sem fundir hashes distintos."""
         sha256 = hashlib.sha256(b"quebra pdf").hexdigest().upper()
         sha512 = hashlib.sha512(b"quebra pdf 512").hexdigest().upper()
         sha1 = hashlib.sha1(b"nao fundir").hexdigest().upper()
@@ -105,7 +111,10 @@ class TestValidadorCustodia(unittest.TestCase):
 
 
 class TestValidacaoNfe(unittest.TestCase):
+    """Valida CNPJ, dígito verificador Módulo 11 de chaves SEFAZ e extração de NF-e em TXT, XLSX e DOCX."""
+
     def test_validar_cnpj(self):
+        """Testa aceitação de CNPJ válido e rejeição de DV inválido, dígitos repetidos, tamanho incorreto e letras."""
         self.assertTrue(validar_cnpj("11222333000181"))
         self.assertFalse(validar_cnpj("11222333000182"))  # DV inválido
         self.assertFalse(validar_cnpj("00000000000000"))  # Todos dígitos iguais
@@ -113,6 +122,7 @@ class TestValidacaoNfe(unittest.TestCase):
         self.assertFalse(validar_cnpj("1122233300018A"))  # Não numérico
 
     def test_validar_chave_nfe(self):
+        """Valida chave NF-e de 44 dígitos correta e rejeita DV adulterado, UF/mês/modelo inválidos ou CNPJ inválido."""
         chave_ok = _gerar_chave_nfe_valida()
         self.assertTrue(validar_chave_nfe(chave_ok))
 
@@ -127,6 +137,7 @@ class TestValidacaoNfe(unittest.TestCase):
         self.assertFalse(validar_chave_nfe(_gerar_chave_nfe_valida(cnpj="11222333000182")))
 
     def test_extrair_dados_nfe_xlsx_e_txt_em_subpasta_acentuada(self):
+        """Extrai chave NF-e de XLSX e TXT em diretórios profundamente acentuados e confirma retorno None em TXT vazio."""
         chave_ok = _gerar_chave_nfe_valida(numero="000009876")
         with tempfile.TemporaryDirectory() as tmp:
             pasta = (
@@ -168,6 +179,7 @@ class TestValidacaoNfe(unittest.TestCase):
             self.assertIsNone(extrair_dados_nfe(str(arq_vazio)))
 
     def test_extrair_multiplas_chaves_consecutivas_em_txt_xlsx_e_docx(self):
+        """Garante extração completa de várias chaves NF-e em sequência (TXT, XLSX, DOCX) sem perder notas após a 1ª."""
         chave1 = _gerar_chave_nfe_valida(numero="000001001", cnf="11111111")
         chave2 = _gerar_chave_nfe_valida(numero="000002002", cnf="22222222")
         chave3 = _gerar_chave_nfe_valida(numero="000003003", cnf="33333333")

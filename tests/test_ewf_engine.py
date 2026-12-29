@@ -20,13 +20,17 @@ from extrator.aquisicao.ewf_engine import (
 
 
 class TestEwfEnginePowerShellEscaping(unittest.TestCase):
+    """Valida sanitização de metadados E01 e proteção contra quebra/expansão de comandos no PowerShell 5.1."""
+
     def test_formatar_literal_ps_usa_aspas_simples_e_duplica_apostrofo(self):
+        """Confirma que caminhos/textos usam aspas simples PowerShell com apóstrofo duplicado e cifrão intacto."""
         self.assertEqual(
             _formatar_literal_ps(r"C:\Evidência$1\O'Connor\img.e01"),
             r"'C:\Evidência$1\O''Connor\img.e01'",
         )
 
     def test_higienizar_metadado_trunca_normaliza_acentos_e_achata_quebras_de_linha(self):
+        """Verifica normalização ASCII (NFKD), conversão de travessões, remoção de quebras de linha e truncamento."""
         self.assertEqual(
             _higienizar_metadado_ewf("Operação Fênix — Não informado\r\nLinha 2\nLinha 3", 100),
             "Operacao Fenix - Nao informado - Linha 2 - Linha 3",
@@ -36,6 +40,7 @@ class TestEwfEnginePowerShellEscaping(unittest.TestCase):
         self.assertEqual(_higienizar_metadado_ewf("", 255), "")
 
     def test_montar_comando_ewfverify_usa_aspas_simples_contra_expansao_dolar(self):
+        """Garante que a chamada do ewfverify usa apenas literais em aspas simples, evitando expansão de '$' no PS."""
         cmd = _montar_comando_ps_ewfverify(
             r"C:\Tools$1\ewfverify.exe",
             r"D:\Caso$2\O'Connor\imagem.e01",
@@ -47,6 +52,7 @@ class TestEwfEnginePowerShellEscaping(unittest.TestCase):
         self.assertIn(r"-FilePath 'D:\Caso$2\O''Connor\imagem.e01.verify_temp.txt'", cmd)
 
     def test_montar_script_ps1_ewfacquire_gera_array_com_aspas_simples(self):
+        """Valida que o .ps1 do ewfacquire usa array @ewfArgs, preserva acentos em caminhos e normaliza metadados."""
         ps1 = _montar_script_ps1_ewfacquire(
             caminho_ewf=r"C:\ewf\ewfacquire.exe",
             caminho_destino=r"D:\Evidência$1\imagem",
@@ -71,6 +77,7 @@ class TestEwfEnginePowerShellEscaping(unittest.TestCase):
 
     @unittest.skipUnless(os.name == "nt", "Teste real de Windows PowerShell 5.1 apenas no Windows")
     def test_powershell_51_entrega_argumentos_especiais_intactos_para_executavel_nativo(self):
+        """Executa o .ps1 no PowerShell 5.1 real e confirma entrega intacta de aspas, apóstrofo, $, crase, ; e |."""
         caso_orig = 'Operação "Fênix" R$ 1.500 $(whoami)'
         desc_orig = "Perícia O'Connor `crase` ; echo INJECT | dir \\"
         laudo_orig = "Laudo 42/2026"

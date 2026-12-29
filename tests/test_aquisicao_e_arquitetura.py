@@ -36,7 +36,10 @@ MODULOS_CAMADA_0_E_1 = [
 
 
 class TestAquisicaoUtilitarios(unittest.TestCase):
+    """Valida utilitários de aquisição RAW, versões, entrypoint e segurança de handles."""
+
     def test_build_runas_command_args(self):
+        """Garante escape correto de espaços, barra invertida final, aspas e strings vazias no ShellExecuteW (UAC)."""
         args = _build_runas_command_args([
             "--raw-hash",
             "C:\\Pasta Com Espaço\\arquivo.dd",
@@ -52,6 +55,7 @@ class TestAquisicaoUtilitarios(unittest.TestCase):
         )
 
     def test_traduzir_erro_windows(self):
+        """Verifica se códigos de erro Win32 (acesso negado, CRC e desconhecido) geram mensagens forenses claras."""
         msg_acesso = traduzir_erro_windows(5, "CreateFileW")
         self.assertIn("Código OS: 5", msg_acesso)
         self.assertIn("Acesso Negado", msg_acesso)
@@ -63,6 +67,7 @@ class TestAquisicaoUtilitarios(unittest.TestCase):
         self.assertIn("Erro desconhecido", msg_desc)
 
     def test_normalize_drive_root(self):
+        """Confirma normalização de letras de unidade para o formato 'X:\\' e rejeição de entradas inválidas."""
         self.assertEqual(normalize_drive_root("e:"), "E:\\")
         self.assertEqual(normalize_drive_root(" d:/ "), "D:\\")
         self.assertEqual(normalize_drive_root("C:\\"), "C:\\")
@@ -70,11 +75,13 @@ class TestAquisicaoUtilitarios(unittest.TestCase):
             normalize_drive_root("invalido")
 
     def test_obter_entrypoint_script(self):
+        """Assegura que o entrypoint em modo desenvolvimento aponta para src/extrator_hashes_metadados.py."""
         entrypoint = Path(obter_entrypoint_script())
         self.assertEqual(entrypoint.resolve(), (SRC_DIR / "extrator_hashes_metadados.py").resolve())
         self.assertTrue(entrypoint.is_file())
 
     def test_comparacao_versoes_sem_rede(self):
+        """Valida extração semântica (major, minor, patch) e comparação entre versão remota e local sem acesso à rede."""
         self.assertEqual(extrair_tupla_versao("v7.3.1"), (7, 3, 1))
         self.assertIsNone(extrair_tupla_versao("sem-versao"))
         self.assertTrue(ha_versao_mais_recente("v7.4.0", "7.3.1"))
@@ -82,6 +89,7 @@ class TestAquisicaoUtilitarios(unittest.TestCase):
         self.assertIsNone(ha_versao_mais_recente("invalida", "7.3.1"))
 
     def test_raw_hash_device_fecha_handle_quando_falha_abrir_imagem(self):
+        """Garante fechamento do handle Win32 (CloseHandle) quando falha abrir o arquivo de imagem .dd no destino."""
         fake_handle = 123456
         with (
             patch("extrator.aquisicao.raw_engine.open_device_readonly", return_value=fake_handle),
@@ -102,6 +110,7 @@ class TestAquisicaoUtilitarios(unittest.TestCase):
         mock_close.assert_called_once_with(fake_handle)
 
     def test_raw_hash_device_fecha_handle_quando_falha_makedirs_imagem(self):
+        """Garante fechamento do handle Win32 (CloseHandle) quando falha criar a pasta de destino da imagem .dd."""
         fake_handle = 654321
         with (
             patch("extrator.aquisicao.raw_engine.open_device_readonly", return_value=fake_handle),
@@ -122,7 +131,10 @@ class TestAquisicaoUtilitarios(unittest.TestCase):
 
 
 class TestArquiteturaEDag(unittest.TestCase):
+    """Valida regras de arquitetura em camadas (DAG) e ausência de acoplamento indevido com a GUI."""
+
     def test_modulos_camada_0_e_1_nao_carregam_pyside6(self):
+        """Importa os módulos de Camada 0/1 em processo isolado e garante ausência de PySide6 e de import reverso."""
         codigo = (
             "import importlib, sys; "
             f"sys.path.insert(0, {str(SRC_DIR)!r}); "
@@ -147,6 +159,7 @@ class TestArquiteturaEDag(unittest.TestCase):
         self.assertEqual(res.stdout.strip(), "OK")
 
     def test_import_versao_app_da_raiz_sem_pyside6(self):
+        """Confirma que build.py consegue importar VERSAO_APP da raiz do repositório sem carregar PySide6."""
         codigo = (
             "import sys; "
             "from src.extrator_hashes_metadados import VERSAO_APP; "
