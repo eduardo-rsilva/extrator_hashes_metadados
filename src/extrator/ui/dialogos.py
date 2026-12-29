@@ -27,7 +27,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ..caminhos import ICON_PATH
+from ..caminhos import ICON_PATH, obter_caminho_io_windows
 from ..config import carregar_config, salvar_config
 from ..constantes import (
     DESENVOLVEDOR,
@@ -278,9 +278,10 @@ def exibir_dialogo_sobre(
 
     # 1. Ícone do App - Usando QIcon para evitar desfoque
     lbl_icone = QLabel()
-    if os.path.exists(ICON_PATH):
+    icon_io = obter_caminho_io_windows(ICON_PATH)
+    if os.path.exists(icon_io):
         # QIcon.pixmap busca a maior resolução no .ico para reduzir com qualidade
-        pixmap = QIcon(ICON_PATH).pixmap(80, 80)
+        pixmap = QIcon(icon_io).pixmap(80, 80)
         lbl_icone.setPixmap(pixmap)
     layout_cabecalho.addWidget(lbl_icone)
     layout_cabecalho.addSpacing(20)

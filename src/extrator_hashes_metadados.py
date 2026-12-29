@@ -115,7 +115,7 @@ def _executar_helper_raw_ou_sair(argv: list[str]) -> None:
 
 
 if __name__ == "__main__":
-    from extrator.caminhos import ICON_PATH
+    from extrator.caminhos import ICON_PATH, obter_caminho_io_windows
     from extrator.config import gravar_crash_log
     from extrator.constantes import EMAIL_CONTATO
 
@@ -175,8 +175,9 @@ if __name__ == "__main__":
         """)
     # -----------------------------------------
 
-    if os.path.exists(ICON_PATH):
-        app.setWindowIcon(QIcon(ICON_PATH))
+    icon_io = obter_caminho_io_windows(ICON_PATH)
+    if os.path.exists(icon_io):
+        app.setWindowIcon(QIcon(icon_io))
 
     janela = JanelaHashes()
     janela.show()

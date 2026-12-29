@@ -183,8 +183,9 @@ class JanelaHashes(UiClassicaMixin, UiModernaMixin, QWidget):
         self.setWindowTitle(f"{NOME_APP} - v.{VERSAO_APP}")
         self.resize(900, 730)
 
-        if os.path.exists(ICON_PATH):
-            self.setWindowIcon(QIcon(ICON_PATH))
+        icon_io = obter_caminho_io_windows(ICON_PATH)
+        if os.path.exists(icon_io):
+            self.setWindowIcon(QIcon(icon_io))
 
         self.setAcceptDrops(True)
         self.cancelar_operacao = False

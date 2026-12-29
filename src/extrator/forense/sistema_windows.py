@@ -141,7 +141,7 @@ def obter_info_hardware_por_letra(letra_unidade: str) -> dict:
 def identificar_arquitetura_executavel(caminho_arquivo):
     """Lê os cabeçalhos binários puros para identificar a arquitetura real do executável."""
     try:
-        with open(caminho_arquivo, 'rb') as f:
+        with open(obter_caminho_io_windows(str(caminho_arquivo)), 'rb') as f:
             dos_header = f.read(64)
             # Verifica se começa com 'MZ' (Mark Zbikowski - Assinatura clássica do DOS)
             if len(dos_header) < 64 or dos_header[0:2] != b'MZ':

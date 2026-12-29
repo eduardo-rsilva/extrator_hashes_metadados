@@ -9,6 +9,8 @@ import hashlib
 from pathlib import Path
 import zipfile
 
+from .caminhos import obter_caminho_io_windows
+
 
 def _caminho_excluido(rel_parts: tuple[str, ...]) -> bool:
     """Retorna True se o caminho relativo pertencer a diretórios/arquivos excluídos da auditoria."""
@@ -30,7 +32,7 @@ def coletar_arquivos_fonte(src_dir: Path) -> list[tuple[str, Path]]:
     ``__pycache__``, ``*.build`` e ``*.dist``, ordenados lexicograficamente pelo
     caminho relativo em formato POSIX (``/``).
     """
-    src_path = Path(src_dir)
+    src_path = Path(obter_caminho_io_windows(str(src_dir), forcar_estendido=True))
     encontrados: list[tuple[str, Path]] = []
 
     entrypoint = src_path / "extrator_hashes_metadados.py"
@@ -145,7 +147,7 @@ def gerar_zip_auditoria_fontes(
     )
     leia_me_texto = gerar_texto_leia_me_auditoria(versao_app, hash_raiz)
 
-    destino_path = Path(destino_zip)
+    destino_path = Path(obter_caminho_io_windows(str(destino_zip)))
     destino_path.parent.mkdir(parents=True, exist_ok=True)
 
     with zipfile.ZipFile(destino_path, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:

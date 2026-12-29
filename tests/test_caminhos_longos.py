@@ -326,6 +326,49 @@ class TestCaminhosLongosEUnicode(unittest.TestCase):
             for arq in encontrados:
                 self.assertFalse(arq.startswith("\\\\?\\"))
 
+    @unittest.skipUnless(os.name == "nt", "Teste real de MAX_PATH no Windows")
+    def test_arquitetura_executavel_e_auditoria_fonte_em_caminhos_acima_de_260_caracteres(self):
+        """Valida identificar_arquitetura_executavel e gerar_zip_auditoria_fontes em diretórios > 260 caracteres."""
+        import struct
+        import zipfile
+        from extrator.auditoria_fonte import gerar_zip_auditoria_fontes
+        from extrator.forense.sistema_windows import identificar_arquitetura_executavel
+
+        with tempfile.TemporaryDirectory() as tmp:
+            pasta_profunda = os.path.join(
+                tmp,
+                "Projeto_Profundo_" + ("J" * 80),
+                "Nivel_Auditoria_" + ("K" * 80),
+                "Subnivel_Final_" + ("L" * 80),
+            )
+            os.makedirs(obter_caminho_io_windows(pasta_profunda), exist_ok=True)
+
+            # 1) Executável PE sintético em caminho > 260 chars
+            arq_exe = os.path.join(pasta_profunda, "binario_teste.exe")
+            self.assertGreater(len(arq_exe), 260)
+            cabecalho_pe = bytearray(b"MZ" + b"\x00" * 58 + struct.pack("<I", 64) + b"PE\x00\x00")
+            with open(obter_caminho_io_windows(arq_exe), "wb") as f:
+                f.write(cabecalho_pe)
+            self.assertEqual(identificar_arquitetura_executavel(arq_exe), "PE (32/64-bits Moderno)")
+
+            # 2) Árvore de código-fonte e ZIP de auditoria em caminho > 260 chars
+            src_dir = os.path.join(pasta_profunda, "src")
+            pkg_dir = os.path.join(src_dir, "extrator")
+            os.makedirs(obter_caminho_io_windows(pkg_dir), exist_ok=True)
+            with open(obter_caminho_io_windows(os.path.join(src_dir, "extrator_hashes_metadados.py")), "wb") as f:
+                f.write(b"# entry\n")
+            with open(obter_caminho_io_windows(os.path.join(pkg_dir, "mod.py")), "wb") as f:
+                f.write(b"X = 1\n")
+
+            destino_zip = os.path.join(pasta_profunda, "saida", "auditoria.zip")
+            self.assertGreater(len(destino_zip), 260)
+            hash_raiz, hashes = gerar_zip_auditoria_fontes(Path(src_dir), Path(destino_zip), "7.3.1")
+            self.assertEqual(len(hash_raiz), 64)
+            self.assertEqual(sorted(hashes.keys()), ["extrator/mod.py", "extrator_hashes_metadados.py"])
+            with zipfile.ZipFile(obter_caminho_io_windows(destino_zip), "r") as zf:
+                self.assertIn("manifesto_fontes.sha256", zf.namelist())
+                self.assertIn("extrator/mod.py", zf.namelist())
+
 
 if __name__ == "__main__":
     unittest.main()
