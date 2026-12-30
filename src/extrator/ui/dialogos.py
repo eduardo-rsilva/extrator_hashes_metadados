@@ -89,18 +89,20 @@ class JanelaNovidades(QDialog):
 
         # Re-injeta o HTML com a nova cor do título
         self.texto_novidades.setHtml(f"""
-            <h2 style='color: {cor_titulo};'>O que há de novo na v.7.3.1!</h2>
+            <h2 style='color: {cor_titulo};'>O que há de novo na v.{VERSAO_APP}!</h2>
 
-            <p style='font-size: 11pt;'>Correção crítica no motor de leitura para diretórios profundos e caracteres especiais.</p>
+            <p style='font-size: 11pt;'>Grande atualização de arquitetura, estabilidade, compatibilidade com Windows 11 24H2+ e segurança forense.</p>
 
             <ul style='line-height: 1.4;'>
-                <li><b>Fim do Erro de Caminhos Longos:</b> Corrigi um bug que afetava especificamente usuários que executavam o programa ou analisavam evidências em pastas com caminhos muito longos (que ultrapassavam o limite nativo de 260 caracteres do Windows) ou que possuíam nomes com acentuação e caracteres especiais.</li>
+                <li><b>Compatibilidade com Windows 11 24H2+ (Substituição do <code>wmic</code>):</b> A listagem de discos físicos (<code>PhysicalDrive</code>) foi migrada para PowerShell nativo (<code>Get-CimInstance</code>), restaurando a detecção de unidades conectadas mesmo quando o Windows não as monta com letra (mídias RAW, corrompidas ou de outros sistemas).</li>
                 <br>
-                <li><b style='color: #d9534f;'>⚠️ O Problema Resolvido:</b> Nessas condições extremas, o sistema falhava ao carregar o banco de assinaturas e exibia a mensagem <i>"⚠️ Erro ao verificar Magic Bytes com libmagic: b'could not find any valid magic files!'"</i>.</li>
+                <li><b>Aquisição Forense (.dd e .E01) Mais Segura:</b> Interrupção imediata em caso de desconexão física do cabo USB durante a aquisição <code>.dd</code> (evitando gerar imagem zerada), correção na aquisição <code>.E01</code> para perfis com espaços em <code>%TEMP%</code>, alertas de <i>"Disco Vivo"</i> e espaço livre funcionando sem UAC prévio e destravamento automático da interface caso o processo auxiliar elevado seja encerrado externamente.</li>
                 <br>
-                <li><b>Garantia na Identificação Estrutural:</b> O erro acima impedia a ferramenta de inspecionar os bytes iniciais da evidência. Com isso, o programa perdia temporariamente a capacidade de descobrir o verdadeiro tipo de um arquivo caso ele estivesse com a extensão disfarçada ou adulterada.</li>
+                <li><b>Menos Falsos Positivos e Proteção Contra Links Simbólicos:</b> Matriz de <i>Magic Bytes</i> ampliada para eliminar falsos alertas em <code>.doc</code>/<code>.msg</code>, <code>.rar</code>, <code>.gz</code>, <code>.rtf</code>, <code>.flac</code>, <code>.opus</code>, <code>.m4a</code>, <code>.wmv</code>, fotos RAW (<code>.dng</code>, <code>.cr2</code>, <code>.nef</code>, <code>.arw</code>) e arquivos vazios, além de bloqueio explícito contra seguir <i>symlinks</i> e junções NTFS (preservando atalhos <code>.lnk</code>).</li>
                 <br>
-                <li><b>Blindagem Total:</b> O sistema de Input/Output foi totalmente reescrito para contornar as limitações do Windows. Agora, a varredura profunda (Magic Bytes) e a exportação de relatórios funcionam com 100% de estabilidade, não importando a profundidade da pasta ou a complexidade do nome do arquivo.</li>
+                <li><b>Interface Mais Estável:</b> Atualização automática executada em segundo plano sem congelar a janela, fim do vazamento de entidades HTML na tela (como <code>-&amp;gt;</code>), melhorias de contraste no Modo Escuro/Admin e proteções contra ações acidentais do usuário durante extrações.</li>
+                <br>
+                <li><b>Código Modular e Mais de 160 Testes Automatizados:</b> Reestruturação completa do projeto em módulos com uma suíte abrangente de testes automatizados, garantindo maior consistência e confiabilidade a cada versão.</li>
             </ul>
         """)
 
