@@ -481,6 +481,94 @@ class TestConteineresMascaradosEHeuristicaLavagem(unittest.TestCase):
                     else:
                         self.assertNotIn("Metadata Stripping", relatorio)
 
+    def test_mime_map_elimina_falsos_positivos_ole_rar_gz_rtf_flac_opus_m4a_wmv_raw_e_vazio(self):
+        """Valida ausência de falso alerta via libmagic real (magic bytes) e OLE, mantendo alerta em .msg disfarçado."""
+        from extrator.caminhos import BASE_DIR
+
+        tem_magic_real = (BASE_DIR / "magic" / "magic.mgc").is_file()
+
+        casos_magic_reais = [
+            ("arquivo.rar", b"Rar!\x1a\x07\x01\x00" + b"\x00" * 16, "application/vnd.rar"),
+            ("backup.gz", b"\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\x03\x03\x00\x00\x00\x00\x00\x00\x00\x00\x00", "application/gzip"),
+            ("texto.rtf", b"{\\rtf1\\ansi\\deff0 {\\fonttbl {\\f0 Times New Roman;}} Ola!}", "text/rtf"),
+            ("musica.flac", b"fLaC\x00\x00\x00\x22" + b"\x00" * 34, "audio/flac"),
+            ("audio_wa.opus", b"OggS\x00\x02" + b"\x00" * 22 + b"OpusHead\x01\x01\x38\x01\x80\xbb\x00\x00\x00\x00\x00", "audio/ogg"),
+            ("voz.m4a", b"\x00\x00\x00\x18ftypM4A \x00\x00\x00\x00M4A isom", "audio/x-m4a"),
+            ("video.wmv", b"\x30\x26\xb2\x75\x8e\x66\xcf\x11\xa6\xd9\x00\xaa\x00\x62\xce\x6c" + b"\x00" * 32, "video/x-ms-asf"),
+            ("foto_raw.dng", b"II*\x00\x08\x00\x00\x00\x00\x00\x00\x00", "image/tiff"),
+            ("vazio.txt", b"", "application/x-empty"),
+        ]
+        casos_ole_pre = [
+            ("documento.doc", "application/x-ole-storage"),
+            ("email.msg", "application/x-ole-storage"),
+            ("email2.msg", "application/vnd.ms-outlook"),
+        ]
+
+        with tempfile.TemporaryDirectory() as tmp:
+            # 1) Cabeçalhos binários reais lidos diretamente pelo libmagic nativo (sem mime_pre_calculado)
+            for nome_arq, bytes_reais, mime_fallback in casos_magic_reais:
+                with self.subTest(arquivo=nome_arq, magic_real=tem_magic_real):
+                    arq = Path(tmp) / nome_arq
+                    arq.write_bytes(bytes_reais)
+                    with (
+                        patch("extrator.forense.metadados.obter_caminho_exiftool", return_value=None),
+                        patch("extrator.forense.metadados.HAS_PIL", False),
+                        patch("extrator.forense.metadados.HAS_TINYTAG", False),
+                        patch("extrator.forense.metadados.HAS_PYMEDIAINFO", False),
+                        patch("extrator.forense.metadados.HAS_CV2", False),
+                    ):
+                        extras, ext_falsa, _ = obter_metadados_avancados(
+                            str(arq),
+                            extrair_raw=False,
+                            mime_pre_calculado=None if tem_magic_real else mime_fallback,
+                        )
+                    self.assertIsNone(ext_falsa)
+                    self.assertNotIn("ADULTERAÇÃO DE EXTENSÃO", "\n".join(extras))
+
+            # 2) Contêineres OLE legítimos (.doc/.msg) quando libmagic retorna x-ole-storage ou vnd.ms-outlook
+            for nome_arq, mime_arq in casos_ole_pre:
+                with self.subTest(arquivo=nome_arq, mime=mime_arq):
+                    arq = Path(tmp) / nome_arq
+                    arq.write_bytes(b"\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1" + b"\x00" * 64)
+                    with (
+                        patch("extrator.forense.metadados.obter_caminho_exiftool", return_value=None),
+                        patch("extrator.forense.metadados.HAS_OLEFILE", False),
+                        patch("extrator.forense.metadados.HAS_EXTRACT_MSG", False),
+                    ):
+                        extras, ext_falsa, _ = obter_metadados_avancados(
+                            str(arq),
+                            extrair_raw=False,
+                            mime_pre_calculado=mime_arq,
+                        )
+                    self.assertIsNone(ext_falsa)
+                    self.assertNotIn("ADULTERAÇÃO DE EXTENSÃO", "\n".join(extras))
+
+            # 3) Confirma que um .msg (OLE) disfarçado de .jpg ainda dispara alerta com diagnóstico .MSG
+            arq_msg_falso = Path(tmp) / "disfarce_ole.jpg"
+            arq_msg_falso.write_bytes(b"\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1" + b"\x00" * 64)
+            fake_ole_ctx = MagicMock()
+            fake_ole_ctx.__enter__.return_value.exists.side_effect = (
+                lambda nome: nome == "__properties_version1.0"
+            )
+            fake_ole_mod = MagicMock()
+            fake_ole_mod.isOleFile.return_value = True
+            fake_ole_mod.OleFileIO.return_value = fake_ole_ctx
+
+            with (
+                patch("extrator.forense.metadados.HAS_OLEFILE", True),
+                patch("extrator.forense.metadados.olefile", fake_ole_mod, create=True),
+                patch("extrator.forense.metadados.HAS_EXTRACT_MSG", False),
+                patch("extrator.forense.metadados.obter_caminho_exiftool", return_value=None),
+            ):
+                extras_falso, ext_falsa_msg, _ = obter_metadados_avancados(
+                    str(arq_msg_falso),
+                    extrair_raw=False,
+                    mime_pre_calculado="application/x-ole-storage",
+                    cabecalho_hex_pre_calculado="D0 CF 11 E0",
+                )
+            self.assertEqual(ext_falsa_msg, "MSG")
+            self.assertIn("compatível com o formato .MSG", "\n".join(extras_falso))
+
 
 if __name__ == "__main__":
     unittest.main()

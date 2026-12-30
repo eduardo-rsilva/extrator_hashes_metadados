@@ -136,26 +136,53 @@ def obter_metadados_avancados(caminho_arquivo, extrair_raw=False, mime_pre_calcu
                 cabecalho_magic = f_magic.read(2048)
             mime_verdadeiro = m.from_buffer(cabecalho_magic).lower()
 
-        if mime_verdadeiro and mime_verdadeiro != "application/octet-stream":
+        if mime_verdadeiro and mime_verdadeiro not in ("application/octet-stream", "application/x-empty", "inode/x-empty"):
             # Mapeamento robusto entre MIME types e extensões esperadas
             mime_map = {
-                'image/jpeg': ['jpg', 'jpeg'],
+                'image/jpeg': ['jpg', 'jpeg', 'jpe', 'jfif'],
                 'image/png': ['png'],
                 'image/gif': ['gif'],
                 'image/webp': ['webp'],
-                'video/mp4': ['mp4'],
+                'image/bmp': ['bmp', 'dib'],
+                'image/x-ms-bmp': ['bmp', 'dib'],
+                'image/heic': ['heic', 'heif'],
+                'image/heif': ['heif', 'heic'],
+                'image/tiff': ['tif', 'tiff', 'dng', 'cr2', 'nef', 'arw', 'orf', 'rw2', 'pef', 'srw'],
+                'video/mp4': ['mp4', 'm4v', 'mov', '3gp'],
+                'video/x-m4v': ['m4v', 'mp4'],
+                'video/quicktime': ['mov', 'qt', 'mp4'],
                 'video/x-msvideo': ['avi'],
-                'video/x-matroska': ['mkv'],
-                'audio/mpeg': ['mp3'],
+                'video/x-matroska': ['mkv', 'mka', 'webm'],
+                'video/x-ms-asf': ['wmv', 'wma', 'asf', 'asx'],
+                'audio/mpeg': ['mp3', 'mp2', 'mpga'],
+                'audio/wav': ['wav'],
                 'audio/x-wav': ['wav'],
+                'audio/flac': ['flac'],
+                'audio/x-flac': ['flac'],
+                'audio/ogg': ['ogg', 'oga', 'opus', 'spx'],
+                'audio/opus': ['opus', 'ogg'],
+                'audio/x-m4a': ['m4a', 'm4b', 'mp4'],
+                'audio/mp4': ['m4a', 'm4b', 'aac', 'mp4'],
+                'audio/amr': ['amr'],
                 'application/pdf': ['pdf'],
                 'application/zip': ['zip', 'docx', 'xlsx', 'pptx', 'apk', 'kmz'],
                 'application/x-rar': ['rar'],
+                'application/vnd.rar': ['rar'],
                 'application/x-7z-compressed': ['7z'],
+                'application/gzip': ['gz', 'tgz'],
+                'application/x-gzip': ['gz', 'tgz'],
                 'application/x-dosexec': ['exe', 'dll', 'sys'],
-                'application/msword': ['doc', 'xls', 'ppt', 'msi'],
+                'application/msword': ['doc', 'xls', 'ppt', 'msi', 'msg'],
+                'application/x-ole-storage': ['doc', 'xls', 'ppt', 'msi', 'msg', 'vsd', 'pub'],
+                'application/cdfv2': ['doc', 'xls', 'ppt', 'msi', 'msg', 'vsd', 'pub'],
+                'application/vnd.ms-outlook': ['msg'],
+                'application/x-msi': ['msi'],
                 'application/vnd.ms-excel': ['xls'],
                 'application/vnd.ms-powerpoint': ['ppt'],
+                'application/x-ms-shortcut': ['lnk'],
+                'text/rtf': ['rtf'],
+                'application/x-rtf': ['rtf'],
+                'application/rtf': ['rtf'],
                 'text/plain': ['txt', 'csv', 'json', 'py', 'js', 'html', 'log'],
                 'text/xml': ['xml', 'kml', 'gpx'],
                 'application/xml': ['xml', 'kml', 'gpx'],
@@ -275,7 +302,7 @@ def obter_metadados_avancados(caminho_arquivo, extrair_raw=False, mime_pre_calcu
                         extensao = formato_detectado
                         extensao_falsa_detectada = formato_detectado.upper()
 
-                    elif mime_verdadeiro == 'application/msword':
+                    elif mime_verdadeiro in ('application/msword', 'application/x-ole-storage', 'application/cdfv2'):
                         formato_detectado = 'doc'
                         try:
                             if HAS_OLEFILE and olefile.isOleFile(caminho_arquivo):
@@ -286,6 +313,8 @@ def obter_metadados_avancados(caminho_arquivo, extrair_raw=False, mime_pre_calcu
                                         formato_detectado = 'xls'
                                     elif ole.exists('PowerPoint Document'):
                                         formato_detectado = 'ppt'
+                                    elif ole.exists('__properties_version1.0'):
+                                        formato_detectado = 'msg'
                         except Exception:
                             pass
 
