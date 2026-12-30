@@ -201,7 +201,7 @@ O executável oficial deste projeto é gerado utilizando o **Nuitka** com o comp
 - **Compilador C:** Microsoft Visual Studio Build Tools (MSVC v143 ou superior) e o Windows 11 SDK.
 
 ### Estrutura Modular e Testes Automatizados
-O código-fonte está organizado de forma modular em `src/extrator/` (`aquisicao/`, `forense/`, `validacao/`, `exportacao/` e `ui/`), acompanhado de uma suíte com **167 testes automatizados** em `tests/` (cobrindo hashing, aquisição RAW/`.E01`, PowerShell CIM sem `wmic`, caminhos longos, `libmagic`, ExifTool UTF-8, Custódia, NF-e, KML e interface):
+O código-fonte está organizado de forma modular em `src/extrator/` (`aquisicao/`, `forense/`, `validacao/`, `exportacao/` e `ui/`), acompanhado de uma suíte com **mais de 160 testes automatizados** em `tests/` (cobrindo hashing, aquisição RAW/`.E01`, PowerShell CIM sem `wmic`, caminhos longos, `libmagic`, ExifTool UTF-8, Custódia, NF-e, KML e interface):
 ```cmd
 python -B -m unittest discover -s tests -v
 ```
